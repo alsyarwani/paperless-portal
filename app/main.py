@@ -3,6 +3,8 @@ import csv
 import hmac
 import io
 import os
+import re
+import tempfile
 import time
 from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
@@ -16,7 +18,9 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import requests
 
-from . import db, jobs
+from . import db, folders, jobs
+from .folders import FolderError
+from .immich import Immich
 from .paperless import Paperless, PaperlessError
 
 PORTAL_USER = os.environ.get("PORTAL_USER", "admin")
@@ -55,6 +59,11 @@ def friendly(exc):
 @app.exception_handler(PaperlessError)
 async def upstream_error(request: Request, exc: Exception):
     return JSONResponse({"detail": friendly(exc)}, status_code=502)
+
+
+@app.exception_handler(FolderError)
+async def folder_error(request: Request, exc: Exception):
+    return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
 # ------------------------------------------------------------------ keamanan
@@ -119,6 +128,7 @@ class InstanceIn(BaseModel):
     token: str = ""
     verify_tls: bool = True
     enabled: bool = True
+    kind: str = Field("paperless", pattern="^(paperless|immich)$")
 
 
 def client(iid, timeout=30) -> Paperless:
@@ -128,7 +138,13 @@ def client(iid, timeout=30) -> Paperless:
         raise HTTPException(404, str(e))
 
 
-def _probe(url, token, verify_tls, name="test"):
+def _probe(url, token, verify_tls, name="test", kind="paperless"):
+    if kind == "immich":
+        im = Immich(url, token, name, verify_tls, timeout=15)
+        t0 = time.time()
+        version = im.version()
+        im.tags()  # sekaligus menguji API key
+        return {"version": version, "documents_total": None, "latency_ms": int((time.time() - t0) * 1000)}
     pl = Paperless(url, token, name, verify_tls, timeout=15)
     t0 = time.time()
     version = pl.version()
@@ -148,7 +164,7 @@ def test_instance(body: InstanceIn, id: int = 0, _=Depends(require_login)):
     if not token and id:
         token = db.get_instance(id, with_token=True)["token"]
     try:
-        return {"ok": True, **_probe(body.url, token, body.verify_tls)}
+        return {"ok": True, **_probe(body.url, token, body.verify_tls, kind=body.kind)}
     except Exception as e:  # noqa
         return {"ok": False, "error": friendly(e)}
 
@@ -158,13 +174,15 @@ def add_instance(body: InstanceIn, _=Depends(require_login)):
     if not body.token:
         raise HTTPException(400, "token wajib diisi")
     try:
-        return {"id": db.save_instance(body.name, body.url, body.token, body.verify_tls, enabled=body.enabled)}
+        return {"id": db.save_instance(body.name, body.url, body.token, body.verify_tls, enabled=body.enabled,
+                                        kind=body.kind)}
     except Exception as e:  # noqa
         raise HTTPException(400, str(e))
 
 
 @app.put("/api/instances/{iid}")
 def edit_instance(iid: int, body: InstanceIn, _=Depends(require_login)):
+    folders.forget_fields()
     db.save_instance(body.name, body.url, body.token, body.verify_tls, iid=iid, enabled=body.enabled)
     return {"id": iid}
 
@@ -260,9 +278,8 @@ def search(q: str, instances: str = "", size: int = 20, page: int = 1, _=Depends
 
 @app.get("/api/instances/{iid}/thumb/{doc_id}")
 def thumb(iid: int, doc_id: int, _=Depends(require_login)):
-    pl = client(iid)
     try:
-        r = pl.get(f"/api/documents/{doc_id}/thumb/", timeout=20)
+        r = client(iid).thumb(doc_id)
     except Exception:  # noqa
         raise HTTPException(404)
     return Response(r.content, media_type=r.headers.get("content-type", "image/webp"),
@@ -420,6 +437,139 @@ def import_state(body: ImportIn, _=Depends(require_login)):
 @app.get("/api/mappings/count")
 def mapping_count(src: int, dst: int, _=Depends(require_login)):
     return {"count": db.count_mappings(src, dst)}
+
+
+# ------------------------------------------------------------------ folder
+class FolderIn(BaseModel):
+    parent: str = ""
+    name: str = Field(min_length=1, max_length=120)
+    number: int | None = Field(None, ge=1, le=999)
+    note: str = Field("", max_length=500)
+
+
+class FolderEdit(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    note: str = Field("", max_length=500)
+
+
+class MoveIn(BaseModel):
+    parent: str = ""
+
+
+class ItemRef(BaseModel):
+    inst: int
+    id: str = Field(pattern=r"^(\d+|[0-9a-fA-F-]{36})$")
+
+
+class AssignIn(BaseModel):
+    code: str | None = None
+    items: list[ItemRef] = Field(max_length=1000)
+
+
+def _folder_instances(ids=""):
+    """Instance aktif; Paperless/Immich yang didaftarkan dua kali (URL sama) tetap tampil dua-duanya,
+    karena token berbeda bisa melihat dokumen berbeda. Hasil kembar dibuang di bawah."""
+    want = {int(i) for i in ids.split(",") if i.strip().isdigit()}
+    return [i for i in db.active_instances(None) if not want or i["id"] in want]
+
+
+@app.get("/api/folders")
+def folder_tree(_=Depends(require_login)):
+    return {"field": folders.FIELD, "max_depth": folders.MAX_DEPTH, "folders": folders.tree()}
+
+
+@app.post("/api/folders")
+def folder_create(body: FolderIn, _=Depends(require_login)):
+    return folders.create(body.parent, body.name, body.number, body.note)
+
+
+@app.get("/api/folder-items")
+def folder_items(code: str = "", recursive: bool = False, scope: str = "folder", q: str = "", page: int = 1,
+                 size: int = 50, instances: str = "", _=Depends(require_login)):
+    """scope: folder (pakai code) | none (belum dikelompokkan) | all (semua file)."""
+    if scope == "folder":
+        folders.get(folders.valid(code))
+    size, page = max(1, min(size, 100)), max(1, page)
+
+    def one(inst):
+        try:
+            return folders.list_items(inst, code if scope == "folder" else None, recursive, page, size,
+                                      q.strip() or None, scope == "all")
+        except Exception as e:  # noqa
+            return {"id": inst["id"], "name": inst["name"], "kind": inst["kind"], "results": [], "count": 0,
+                    "has_more": False, "error": friendly(e)}
+    insts = _folder_instances(instances)
+    out = list(pool.map(one, insts))
+    seen, names = set(), {f["code"]: f["name"] for f in folders.tree()}
+    for inst, r in zip(insts, out):
+        keep = []
+        for it in r["results"]:
+            key = (inst["url"].lower(), it["id"])
+            if key in seen:
+                continue
+            seen.add(key)
+            it["path"] = folders.path_name(it["code"], names) if it["code"] else None
+            keep.append(it)
+        r["results"] = keep
+    return out
+
+
+@app.post("/api/folder-assign")
+def folder_assign(body: AssignIn, _=Depends(require_login)):
+    return folders.assign(body.code, [i.model_dump() for i in body.items])
+
+
+@app.put("/api/folders/{code}")
+def folder_edit(code: str, body: FolderEdit, _=Depends(require_login)):
+    return folders.rename(code, body.name, body.note)
+
+
+@app.delete("/api/folders/{code}")
+def folder_delete(code: str, _=Depends(require_login)):
+    folders.delete(code)
+    return {"ok": True}
+
+
+@app.post("/api/folders/{code}/move")
+def folder_move(code: str, body: MoveIn, _=Depends(require_login)):
+    return folders.move(code, body.parent)
+
+
+@app.post("/api/folders/{code}/resume")
+def folder_resume(code: str, _=Depends(require_login)):
+    return folders.resume(code)
+
+
+@app.put("/api/folders/{code}/upload")
+async def folder_upload(code: str, request: Request, inst: int, filename: str, mtime: float | None = None,
+                        _=Depends(require_login)):
+    """Badan request = isi file mentah (tanpa multipart), ditulis bertahap ke disk lalu diteruskan."""
+    from starlette.concurrency import run_in_threadpool
+    name = re.sub(r"[\x00-\x1f/\\]", "_", filename).strip()[:200] or "file"
+    fd, tmp = tempfile.mkstemp(dir=db.DATA_DIR, prefix="unggah-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+        return await run_in_threadpool(folders.upload, code, inst, tmp, name, mtime)
+    finally:
+        os.unlink(tmp)
+
+
+@app.get("/api/folder-task")
+def folder_task(inst: int, task: str, _=Depends(require_login)):
+    return folders.task_status(inst, task)
+
+
+@app.get("/api/item-thumb/{iid}/{item_id}")
+def item_thumb(iid: int, item_id: str, _=Depends(require_login)):
+    try:
+        ItemRef(inst=iid, id=item_id)
+        r = folders.client_for(iid, 20).thumb(item_id)
+    except Exception:  # noqa
+        raise HTTPException(404)
+    return Response(r.content, media_type=r.headers.get("content-type", "image/webp"),
+                    headers={"Cache-Control": "private, max-age=3600"})
 
 
 # ------------------------------------------------------------------ halaman

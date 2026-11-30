@@ -5,13 +5,14 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const fmt = (n) => (n === null || n === undefined ? "–" : Number(n).toLocaleString("id-ID"));
 
 let INST = [];
-const ACTIVE = () => INST.filter((i) => i.enabled);
+const ACTIVE = () => INST.filter((i) => i.enabled && i.kind === "paperless");
 let currentJob = null, jobTimer = null, lastItemId = 0, jobStatusFilter = "";
 
 /* ------------------------------------------------------------------ api */
 async function api(path, opts = {}) {
   const o = { headers: { "X-Portal": "1" }, ...opts };
   if (o.body && typeof o.body !== "string") { o.body = JSON.stringify(o.body); o.headers["Content-Type"] = "application/json"; }
+  if (o.raw) { o.body = o.raw; delete o.raw; }
   const r = await fetch(path, o);
   if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error("belum login"); }
   const data = r.headers.get("content-type")?.includes("json") ? await r.json() : await r.text();
@@ -47,7 +48,7 @@ function go(page, arg) {
   $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === page || (page === "job" && a.dataset.page === "jobs")));
   if (page !== "job") { clearInterval(jobTimer); currentJob = null; }
   history.replaceState(null, "", "#" + (page === "job" ? "job-" + arg : page));
-  ({ dash: loadDash, search: initSearch, migrate: initMigrate, jobs: loadJobs, job: () => openJob(+arg),
+  ({ dash: loadDash, search: initSearch, folders: initFolders, migrate: initMigrate, jobs: loadJobs, job: () => openJob(+arg),
      check: initCheck, tasks: initTasks, settings: loadSettings })[page]?.();
 }
 $("#nav").addEventListener("click", (e) => { if (e.target.dataset.page) go(e.target.dataset.page); });
@@ -350,7 +351,7 @@ $("#tAck").onclick = guard(async () => {
 /* ------------------------------------------------------------------ pengaturan */
 const loadSettings = guard(async () => {
   await loadInstances();
-  $("#instRows").innerHTML = INST.map((i) => `<tr class="${i.enabled ? "" : "muted"}"><td><input type="checkbox" data-en="${i.id}" ${i.enabled ? "checked" : ""} title="Aktif"></td><td><b>${esc(i.name)}</b></td><td class="url">${esc(i.url)}</td><td>${i.verify_tls ? "verifikasi" : "<span class='badge DUPLIKAT'>tanpa verifikasi</span>"}</td>
+  $("#instRows").innerHTML = INST.map((i) => `<tr class="${i.enabled ? "" : "muted"}"><td><input type="checkbox" data-en="${i.id}" ${i.enabled ? "checked" : ""} title="Aktif"></td><td><b>${esc(i.name)}</b> <span class="badge">${i.kind === "immich" ? "Immich" : "Paperless"}</span></td><td class="url">${esc(i.url)}</td><td>${i.verify_tls ? "verifikasi" : "<span class='badge DUPLIKAT'>tanpa verifikasi</span>"}</td>
     <td class="row gap"><button class="btn small" data-edit="${i.id}">Edit</button><button class="btn small danger" data-del="${i.id}">Hapus</button></td></tr>`).join("")
     || `<tr><td colspan="5" class="muted">Belum ada instance.</td></tr>`;
   $$("[data-en]").forEach((c) => (c.onchange = guard(async () => {
@@ -359,20 +360,20 @@ const loadSettings = guard(async () => {
   })));
   $$("[data-edit]").forEach((b) => (b.onclick = () => {
     const i = INST.find((x) => x.id === +b.dataset.edit), f = $("#instForm");
-    f.id.value = i.id; f.name.value = i.name; f.url.value = i.url; f.token.value = ""; f.verify_tls.checked = !!i.verify_tls; f.enabled.checked = !!i.enabled;
+    f.id.value = i.id; f.name.value = i.name; f.kind.value = i.kind; f.kind.disabled = true; f.url.value = i.url; f.token.value = ""; f.verify_tls.checked = !!i.verify_tls; f.enabled.checked = !!i.enabled;
     f.token.placeholder = "(kosongkan = pakai token lama)"; $("#instFormTitle").textContent = `Edit: ${i.name}`; f.name.focus();
   }));
   $$("[data-del]").forEach((b) => (b.onclick = guard(async () => {
-    if (!confirm(`Hapus instance "${instName(+b.dataset.del)}" dari portal? (Paperless-nya tidak tersentuh)`)) return;
+    if (!confirm(`Hapus instance "${instName(+b.dataset.del)}" dari portal? (isinya tidak tersentuh)`)) return;
     await api(`/api/instances/${b.dataset.del}`, { method: "DELETE" }); loadSettings();
   })));
 });
 function instBody() {
   const f = $("#instForm");
-  return { name: f.name.value.trim(), url: f.url.value.trim(), token: f.token.value.trim(), verify_tls: f.verify_tls.checked, enabled: f.enabled.checked };
+  return { name: f.name.value.trim(), kind: f.kind.value, url: f.url.value.trim(), token: f.token.value.trim(), verify_tls: f.verify_tls.checked, enabled: f.enabled.checked };
 }
 function resetInst() {
-  const f = $("#instForm"); f.reset(); f.id.value = ""; f.token.placeholder = "Profil → API Auth Token";
+  const f = $("#instForm"); f.reset(); f.id.value = ""; f.kind.disabled = false; f.token.placeholder = "Profil → API Auth Token";
   $("#instFormTitle").textContent = "Tambah instance"; $("#instMsg").textContent = "";
 }
 $("#instReset").onclick = resetInst;
@@ -380,7 +381,7 @@ $("#instTest").onclick = guard(async () => {
   $("#instMsg").textContent = "menguji…";
   const id = $("#instForm").id.value;
   const r = await api(`/api/instances/test${id ? "?id=" + id : ""}`, { method: "POST", body: instBody() });
-  $("#instMsg").innerHTML = r.ok ? `<span class="badge ok">OK</span> versi ${esc(r.version)}, ${fmt(r.documents_total)} dokumen, ${r.latency_ms} ms`
+  $("#instMsg").innerHTML = r.ok ? `<span class="badge ok">OK</span> versi ${esc(r.version)},${r.documents_total === null ? "" : ` ${fmt(r.documents_total)} dokumen,`} ${r.latency_ms} ms`
                                  : `<span class="err">${esc(r.error)}</span>`;
 });
 $("#instForm").addEventListener("submit", guard(async (e) => {
@@ -390,4 +391,4 @@ $("#instForm").addEventListener("submit", guard(async (e) => {
   toast("Instance disimpan."); resetInst(); migrateReady = false; loadSettings();
 }));
 
-boot();
+

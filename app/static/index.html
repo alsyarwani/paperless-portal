@@ -26,6 +26,7 @@
     <div class="brand"><span class="logo">▤</span> Paperless Portal</div>
     <nav id="nav">
       <a data-page="dash" class="active">Dasbor</a>
+      <a data-page="folders">Folder</a>
       <a data-page="search">Cari</a>
       <a data-page="migrate">Migrasi</a>
       <a data-page="jobs">Riwayat job</a>
@@ -55,6 +56,43 @@
         judul, tag, koresponden, tipe dokumen, dan catatan. Pakai tanda kutip untuk frasa persis, misalnya <code>"penetapan halal"</code>.</p>
       <div id="searchInst" class="chips"></div>
       <div id="searchRes"></div>
+    </section>
+
+    <!-- FOLDER -->
+    <section id="page-folders" class="page hidden">
+      <header class="ph"><h1>Folder</h1>
+        <div class="row gap">
+          <button class="btn primary" id="fNew">Folder baru</button>
+          <button class="btn hidden" id="fRen">Ganti nama</button>
+          <button class="btn hidden" id="fMove">Pindahkan folder</button>
+          <button class="btn hidden" id="fDel">Hapus</button>
+          <button class="btn danger hidden" id="fResume">Lanjutkan pemindahan</button>
+        </div></header>
+      <div class="fwrap">
+        <div id="fTree"></div>
+        <div id="fMain">
+          <div id="fCrumb"></div>
+          <p id="fNote" class="muted small hidden"></p>
+          <form id="fSearch" class="row gap mb"><input id="fQ" class="grow"><button class="btn primary">Cari</button></form>
+          <div class="row gap mb">
+            <label class="check" style="margin:0"><input type="checkbox" id="fRec"> Tampilkan isi subfolder</label>
+            <button class="btn small" id="fView">Daftar / kotak</button>
+            <button class="btn small" id="fAll">Pilih semua</button>
+            <span id="fPick" class="row gap hidden"><button class="btn small primary" id="fPickMove">Pindahkan ke…</button><button class="btn small" id="fOut">Keluarkan dari folder</button></span>
+            <span id="fStatus" class="muted small"></span>
+          </div>
+          <div id="fUpBox" class="row gap mb small hidden">
+            <button class="btn small" id="fUpBtn">Unggah file</button><input type="file" id="fUpFile" multiple class="hidden">
+            dokumen ke <select id="fDocTo"></select> foto/video ke <select id="fMediaTo"></select>
+            <label class="check" style="margin:0"><input type="checkbox" id="fForceDoc"> foto ini hasil pindai dokumen (masuk Paperless)</label>
+          </div>
+          <div id="fUpLog" class="hidden"></div>
+          <div id="fErr"></div>
+          <div id="fList"></div>
+          <button class="btn mt hidden" id="fMore">Muat lagi</button>
+        </div>
+      </div>
+      <dialog id="fDlg"><h2 id="fDlgTitle"></h2><input id="fDlgQ" style="width:100%" placeholder="Ketik nomor atau nama folder…"><div id="fDlgList"></div><button class="btn" id="fDlgX">Batal</button></dialog>
     </section>
 
     <!-- MIGRASI -->
@@ -165,12 +203,13 @@
 
     <!-- SETTINGS -->
     <section id="page-settings" class="page hidden">
-      <header class="ph"><h1>Instance Paperless</h1></header>
+      <header class="ph"><h1>Instance Paperless &amp; Immich</h1></header>
       <div class="panel">
         <h2 id="instFormTitle">Tambah instance</h2>
         <form id="instForm" class="grid2">
           <input type="hidden" name="id">
           <label>Nama <input name="name" required placeholder="paperless-utama"></label>
+          <label>Jenis <select name="kind"><option value="paperless">Paperless-ngx (dokumen)</option><option value="immich">Immich (foto &amp; video)</option></select></label>
           <label>URL <input name="url" required placeholder="https://paperless.contoh.id"></label>
           <label>API token <input name="token" type="password" autocomplete="off" placeholder="Profil → API Auth Token"></label>
           <div class="row gap">
@@ -184,6 +223,7 @@
             <span id="instMsg" class="muted"></span>
           </div>
         </form>
+        <p class="muted small">API key Immich butuh izin: asset.read, asset.view, asset.upload, tag.read, tag.create, tag.asset.</p>
         <p class="muted small">Token disimpan terenkripsi di server portal dan tidak pernah dikirim ke browser.
           Saat mengedit, kosongkan kolom token untuk memakai token lama.</p>
       </div>
@@ -196,5 +236,6 @@
 
 <div id="toast" class="toast hidden"></div>
 <script src="/static/app.js"></script>
+<script src="/static/folders.js"></script>
 </body>
 </html>

@@ -118,3 +118,35 @@ textarea { font-family: var(--mono); font-size: 13px; resize: vertical; }
 
 .toast { position: fixed; bottom: 20px; right: 20px; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; max-width: 420px; box-shadow: 0 6px 24px #0003; z-index: 10; }
 .toast.bad { background: var(--bad); color: #fff; }
+
+/* folder (explorer) */
+#page-folders .fwrap { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 16px; align-items: start; }
+#fTree { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; overflow: auto; max-height: calc(100vh - 110px); position: sticky; top: 12px; }
+.fnode { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; user-select: none; }
+.fnode .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fnode:hover { background: var(--accent-soft); }
+.fnode.on { background: var(--accent); color: var(--accent-ink); }
+.fnode .tw { width: 12px; flex: none; text-align: center; }
+.fcode { font-family: var(--mono); font-size: 12px; font-weight: 600; opacity: .75; }
+#fMain { min-width: 0; min-height: 300px; border-radius: var(--radius); }
+#fCrumb { font-size: 15px; font-weight: 600; margin-bottom: 8px; }
+.drop { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--accent-soft); color: var(--ink); }
+.fitem { cursor: default; user-select: none; }
+.fitem.on td, .fcell.on { background: var(--accent-soft); }
+.fitem:hover td { background: var(--accent-soft); }
+.fgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.fcell { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; overflow: hidden; }
+.fcell.fsub { cursor: pointer; text-align: center; }
+.fcell.on { border-color: var(--accent); }
+.fcell .big { font-size: 56px; line-height: 110px; }
+.fcell img { width: 100%; height: 110px; object-fit: cover; border-radius: 4px; background: var(--bg); pointer-events: none; }
+.fcell .nm { font-size: 12.5px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.hl .match { background: #ffe58a; color: #1d2320; border-radius: 2px; }
+#fUpLog { max-height: 160px; overflow: auto; margin-bottom: 10px; }
+#fDlg { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); width: min(520px, 92vw); padding: 16px; }
+#fDlg::backdrop { background: #0006; }
+#fDlgList { max-height: 50vh; overflow: auto; margin: 10px 0; }
+@media (max-width: 860px) { #page-folders .fwrap { grid-template-columns: 1fr; } #fTree { position: static; max-height: 260px; } }
+#fList { overflow-x: auto; }
+#fList .tbl td:nth-child(2) { overflow-wrap: anywhere; min-width: 140px; }
+#fList .tbl td:nth-child(4), #fList .tbl td:last-child { white-space: nowrap; }

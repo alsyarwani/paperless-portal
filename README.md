@@ -5,6 +5,7 @@
 Satu halaman web untuk mengelola beberapa Paperless-ngx sekaligus:
 
 - **Dasbor**: status semua instance (online/offline, versi, jumlah dokumen, inbox, task gagal, waktu respons).
+- **Folder**: tampilan ala Windows Explorer di atas Paperless (dokumen) dan Immich (foto & video). Folder hanya peta bernomor: 3 angka per tingkat, maksimal 5 tingkat, misalnya `001.014.002`. Lihat [Folder](#folder).
 - **Cari**: pencarian full-text ke semua Paperless sekaligus, sama dengan "pencarian lanjutan" Paperless. Yang dicari: isi dokumen (teks OCR), judul, tag, koresponden, tipe dokumen, dan catatan. Hasilnya dilengkapi thumbnail dan cuplikan teks, 20 per instance, dengan tombol *Tampilkan 20 lagi*. Frasa persis ditulis dengan tanda kutip, misalnya `"penetapan halal"`.
 - **Migrasi**: salin dokumen antar Paperless dengan filter storage path, tag, atau query. Yang ikut tersalin: file original, judul, tanggal, ASN, tag, correspondent, document type, storage path, custom field, teks OCR, dan notes. Ada mode dry-run dan progres langsung.
 - **Hapus dari sumber**: lihat pratinjau dulu, lalu hapus hanya dokumen yang file identiknya (checksum sama) **terverifikasi ada di tujuan**.
@@ -88,6 +89,15 @@ Untuk update: buka stack di Portainer → *Update the stack* → nyalakan **Re-p
 2. **Migrasi**: pilih sumber, tujuan, dan filter, lalu *Dry-run* untuk melihat hasilnya dulu, kemudian *Jalankan migrasi*. Progres bisa dipantau di halaman job. Kalau halaman ditutup, job tetap berjalan di server.
 3. **Hapus dari sumber**: klik *Pratinjau yang akan dihapus* dengan sumber, tujuan, dan filter yang sama. Di halaman job, ketik `HAPUS` lalu tekan tombol hapus. Setiap dokumen diverifikasi ulang sebelum dihapus. Di Paperless versi baru, dokumen yang dihapus masuk Trash dulu.
 4. **Sudah pernah memakai `paperless_migrate.py`?** Buka Migrasi → *Impor riwayat*, lalu unggah `migrate_state.json`, supaya dokumen yang sudah dipindah tidak diproses lagi. Kalaupun tidak diimpor, dokumen yang sudah ada di tujuan akan terdeteksi sebagai DUPLIKAT lewat checksum dan tidak diunggah ulang.
+
+### Folder
+
+- Portal menyimpan nomor, nama, dan catatan folder. Isi folder ditandai di tempat penyimpanannya: custom field teks **Nomor Folder** di Paperless (dibuat otomatis saat pertama dipakai; nama bisa diganti lewat `FOLDER_FIELD` sebelum mulai dipakai) dan tag `Nomor Folder/001/014/002/000` di Immich. Anak `000` berarti "langsung di folder ini".
+- Satu file hanya ada di satu folder. Ganti nama folder tidak menyentuh file. Memindah folder mengubah nomornya, dan nomor di semua file di dalamnya ikut ditulis ulang. Kalau terputus, klik *Lanjutkan pemindahan*.
+- Folder hanya bisa dihapus kalau kosong. Untuk hapus dan pindah folder, semua instance yang terdaftar (termasuk yang tidak aktif) harus bisa dihubungi.
+- Pencarian di dalam folder ikut mencakup subfolder: full-text di Paperless dan pencarian makna gambar di Immich.
+- Keterbatasan: dokumen di Trash atau yang masih diproses Paperless saat foldernya dipindah tetap memakai nomor lama. *Belum dikelompokkan* di Immich berarti belum punya tag sama sekali.
+- Nama folder hanya ada di `data/portal.db`, jadi backup file itu.
 
 ### Perilaku migrasi
 

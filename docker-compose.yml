@@ -13,6 +13,7 @@ services:
       PORTAL_PASSWORD: ${PORTAL_PASSWORD:?isi PORTAL_PASSWORD di .env}
       SECRET_KEY: ${SECRET_KEY:?isi SECRET_KEY di .env}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      FOLDER_FIELD: ${FOLDER_FIELD:-Nomor Folder}
       TZ: Asia/Makassar
     volumes:
       - ./data:/data

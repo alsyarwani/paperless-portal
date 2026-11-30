@@ -80,6 +80,9 @@ class Paperless:
     def doc_url(self, doc_id):
         return f"{self.base}/documents/{doc_id}/details"
 
+    def thumb(self, doc_id):
+        return self.get(f"/api/documents/{doc_id}/thumb/", timeout=20)
+
     def version(self):
         self._negotiate()
         return self.server_version

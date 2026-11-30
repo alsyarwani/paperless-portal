@@ -60,6 +60,13 @@ CREATE TABLE IF NOT EXISTS job_items (
     msg TEXT,
     ts TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS folders (
+    code TEXT PRIMARY KEY,           -- 001, 001.002, ... (maks. 5 tingkat)
+    name TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    moving_to TEXT,                  -- nomor tujuan selama pemindahan belum tuntas
+    created TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_items_job ON job_items(job_id, id);
 """
 
@@ -107,6 +114,8 @@ def init():
         cols = {r["name"] for r in c.execute("PRAGMA table_info(instances)")}
         if "enabled" not in cols:
             c.execute("ALTER TABLE instances ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+        if "kind" not in cols:
+            c.execute("ALTER TABLE instances ADD COLUMN kind TEXT NOT NULL DEFAULT 'paperless'")
         # job yang masih berjalan saat container mati -> tandai terhenti
         c.execute("UPDATE jobs SET status='terhenti', finished=? WHERE status IN ('berjalan','antri')",
                   (now(),))
@@ -116,11 +125,12 @@ def init():
 def list_instances():
     with conn() as c:
         return [dict(r) for r in c.execute(
-            "SELECT id, name, url, verify_tls, enabled, created FROM instances ORDER BY name")]
+            "SELECT id, name, url, verify_tls, enabled, kind, created FROM instances ORDER BY name")]
 
 
-def active_instances():
-    return [i for i in list_instances() if i["enabled"]]
+def active_instances(kind="paperless"):
+    """kind None = semua jenis."""
+    return [i for i in list_instances() if i["enabled"] and (kind is None or i["kind"] == kind)]
 
 
 def set_enabled(iid, enabled):
@@ -140,7 +150,7 @@ def get_instance(iid, with_token=False):
     return d
 
 
-def save_instance(name, url, token, verify_tls=True, iid=None, enabled=True):
+def save_instance(name, url, token, verify_tls=True, iid=None, enabled=True, kind="paperless"):
     with conn() as c:
         if iid:
             if token:
@@ -150,8 +160,8 @@ def save_instance(name, url, token, verify_tls=True, iid=None, enabled=True):
                 c.execute("UPDATE instances SET name=?, url=?, verify_tls=?, enabled=? WHERE id=?",
                           (name, url.rstrip("/"), int(verify_tls), int(enabled), iid))
             return iid
-        cur = c.execute("INSERT INTO instances(name,url,token_enc,verify_tls,enabled,created) VALUES(?,?,?,?,?,?)",
-                        (name, url.rstrip("/"), encrypt(token), int(verify_tls), int(enabled), now()))
+        cur = c.execute("INSERT INTO instances(name,url,token_enc,verify_tls,enabled,kind,created) VALUES(?,?,?,?,?,?,?)",
+                        (name, url.rstrip("/"), encrypt(token), int(verify_tls), int(enabled), kind, now()))
         return cur.lastrowid
 
 

@@ -16,6 +16,8 @@ def client_for(iid, timeout=60):
     inst = db.get_instance(iid, with_token=True)
     if not inst:
         raise ValueError(f"instance {iid} tidak ada")
+    if inst["kind"] != "paperless":
+        raise ValueError(f"instance {inst['name']} bukan Paperless")
     return Paperless(inst["url"], inst["token"], inst["name"], bool(inst["verify_tls"]), timeout)
 
 
