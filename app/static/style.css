@@ -150,3 +150,23 @@ textarea { font-family: var(--mono); font-size: 13px; resize: vertical; }
 #fList { overflow-x: auto; }
 #fList .tbl td:nth-child(2) { overflow-wrap: anywhere; min-width: 140px; }
 #fList .tbl td:nth-child(4), #fList .tbl td:last-child { white-space: nowrap; }
+
+/* impor folder */
+#iDirs { max-height: 320px; overflow: auto; margin-top: 8px; }
+.itbl { max-height: 60vh; overflow: auto; margin: 10px 0; }
+.ilog { max-height: 220px; overflow: auto; }
+
+/* pipeline */
+.plab { margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+.ppick { position: relative; display: flex; flex-wrap: wrap; gap: 4px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; background: var(--panel); }
+.ppick input { border: 0; flex: 1; min-width: 80px; background: transparent; outline: none; padding: 3px 6px; width: auto; margin: 0; }
+.ppick:focus-within { border-color: var(--accent); }
+.pchips { display: contents; }
+.ppick .chip.lost { background: var(--bad); border-color: var(--bad); }
+.pdrop { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; max-height: 240px; overflow: auto; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0003; }
+.pdrop > div { padding: 5px 10px; cursor: pointer; }
+.pdrop > div:hover { background: var(--accent-soft); }
+#pDrop { border: 2px dashed var(--line); border-radius: var(--radius); padding: 18px; text-align: center; }
+#pFileList { max-height: 200px; overflow: auto; text-align: left; margin-top: 8px; }
+#pFields details { margin: 10px 0; } #pFields summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
+#pCf input, #pCf select, #pCf textarea { width: 100%; } #pCf .check input { width: auto; }

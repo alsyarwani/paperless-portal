@@ -27,6 +27,8 @@
     <nav id="nav">
       <a data-page="dash" class="active">Dasbor</a>
       <a data-page="folders">Folder</a>
+      <a data-page="pipeline">Pipeline</a>
+      <a data-page="impor">Impor folder</a>
       <a data-page="search">Cari</a>
       <a data-page="migrate">Migrasi</a>
       <a data-page="jobs">Riwayat job</a>
@@ -92,7 +94,57 @@
           <button class="btn mt hidden" id="fMore">Muat lagi</button>
         </div>
       </div>
-      <dialog id="fDlg"><h2 id="fDlgTitle"></h2><input id="fDlgQ" style="width:100%" placeholder="Ketik nomor atau nama folder…"><div id="fDlgList"></div><button class="btn" id="fDlgX">Batal</button></dialog>
+    </section>
+
+    <!-- PIPELINE -->
+    <section id="page-pipeline" class="page hidden">
+      <header class="ph"><h1>Pipeline unggah</h1></header>
+      <p class="muted small">Pilih profil, sesuaikan isian untuk batch ini kalau perlu, lalu seret dokumennya. Isian hanya berlaku untuk dokumen yang diunggah di sini, jadi workflow Paperless tidak perlu dinyalakan.</p>
+      <div id="pEmpty" class="panel muted hidden">Belum ada Paperless aktif. Tambahkan di Pengaturan.</div>
+      <div id="pForm" class="hidden">
+        <div id="pList" class="chips"></div>
+        <div class="panel">
+          <div class="row gap mb"><h2 class="inline grow" id="pTitle"></h2>
+            <button class="btn small primary" id="pSave">Simpan</button>
+            <button class="btn small" id="pSaveAs">Simpan sebagai…</button>
+            <button class="btn small danger" id="pDel">Hapus</button></div>
+          <div class="row gap mb small">Paperless <select id="pInst"></select> <button class="btn small" id="pRefresh">Muat ulang daftar</button></div>
+          <div id="pFields"></div>
+        </div>
+        <div class="panel">
+          <div id="pDrop">
+            <div id="pFilesInfo">Seret file atau folder ke sini</div>
+            <div class="row gap mt" style="justify-content:center"><button class="btn small" id="pPickFile">Pilih file</button><button class="btn small" id="pPickDir">Pilih folder</button></div>
+            <input type="file" id="pFile" multiple class="hidden"><input type="file" id="pDir" webkitdirectory class="hidden">
+            <div id="pFileList"></div>
+          </div>
+          <div id="pProg" class="hidden"><div class="progress"><div id="pBar"></div></div><p id="pMsg" class="small"></p></div>
+          <button class="btn primary mt" id="pGo" disabled>Unggah</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- IMPOR FOLDER -->
+    <section id="page-impor" class="page hidden">
+      <header class="ph"><h1>Impor folder dari server</h1><button class="btn" id="iReload">Muat ulang</button></header>
+      <div id="iOff" class="panel hidden"></div>
+      <div id="iOn" class="hidden">
+        <div class="panel">
+          <h2>1. Folder sumber</h2>
+          <div id="iCrumb"></div>
+          <div id="iDirs"></div>
+        </div>
+        <div class="panel">
+          <h2>2. Tujuan</h2>
+          <div class="row gap mb">Masuk ke folder <button class="btn small" id="iTarget"></button></div>
+          <div class="row gap mb small">dokumen ke <select id="iDoc"></select> foto/video ke <select id="iMedia"></select></div>
+          <label class="check" id="iSelfL"><input type="checkbox" id="iSelf" checked> <span></span></label>
+          <label class="check"><input type="checkbox" id="iNum" checked> Pakai nomor di depan nama (<code>001 PT Contoh</code> jadi nomor 001, nama PT Contoh)</label>
+          <label class="check"><input type="checkbox" id="iScan"> Foto adalah hasil pindai dokumen (masuk Paperless)</label>
+          <button class="btn primary mt" id="iPrev">Pratinjau</button>
+        </div>
+        <div id="iPlan" class="panel hidden"></div>
+      </div>
     </section>
 
     <!-- MIGRASI -->
@@ -156,6 +208,7 @@
       <header class="ph"><h1 id="jobTitle">Job</h1>
         <div class="row gap">
           <a class="btn" id="jobCsv">Unduh CSV</a>
+          <button class="btn primary hidden" id="jobResume">Ulangi yang belum masuk</button>
           <button class="btn danger" id="jobCancel">Batalkan</button>
           <button class="btn" data-goto="jobs">Kembali</button>
         </div>
@@ -234,8 +287,11 @@
   </main>
 </div>
 
+<dialog id="fDlg"><h2 id="fDlgTitle"></h2><input id="fDlgQ" style="width:100%" placeholder="Ketik nomor atau nama folder…"><div id="fDlgList"></div><button class="btn" id="fDlgX">Batal</button></dialog>
 <div id="toast" class="toast hidden"></div>
 <script src="/static/app.js"></script>
 <script src="/static/folders.js"></script>
+<script src="/static/impor.js"></script>
+<script src="/static/pipeline.js"></script>
 </body>
 </html>

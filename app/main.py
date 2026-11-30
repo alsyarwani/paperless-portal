@@ -18,7 +18,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import requests
 
-from . import db, folders, jobs
+from . import db, folders, impor, jobs, pipeline
 from .folders import FolderError
 from .immich import Immich
 from .paperless import Paperless, PaperlessError
@@ -398,6 +398,8 @@ def get_job(jid: int, _=Depends(require_login)):
     names = {i["id"]: (i["name"], i["url"]) for i in db.list_instances()}
     j["src_name"], j["src_url"] = names.get(j["src_instance"], ("?", ""))
     j["dst_name"], j["dst_url"] = names.get(j["dst_instance"], ("?", ""))
+    j["resumable"] = (j["kind"] == "pipeline" and j["status"] not in ("antri", "berjalan")
+                      and pipeline.ada(j["params"]["bid"]))
     return j
 
 
@@ -420,6 +422,13 @@ def job_csv(jid: int, _=Depends(require_login)):
 @app.post("/api/jobs/{jid}/cancel")
 def cancel_job(jid: int, _=Depends(require_login)):
     return {"ok": jobs.cancel(jid)}
+
+
+@app.post("/api/jobs/{jid}/resume")
+def resume_job(jid: int, _=Depends(require_login)):
+    if not jobs.resume(jid):
+        raise HTTPException(400, "Job ini tidak bisa dilanjutkan")
+    return {"ok": True}
 
 
 class ImportIn(BaseModel):
@@ -559,6 +568,167 @@ async def folder_upload(code: str, request: Request, inst: int, filename: str, m
 @app.get("/api/folder-task")
 def folder_task(inst: int, task: str, _=Depends(require_login)):
     return folders.task_status(inst, task)
+
+
+class ProfilData(BaseModel):
+    inst: int
+    title: str = Field("", max_length=300)
+    created: str = Field("auto", max_length=10)       # auto | file | YYYY-MM-DD
+    correspondent: int | None = None
+    document_type: int | None = None
+    storage_path: int | None = None
+    tags: list[int] = Field([], max_length=200)
+    custom_fields: dict[str, str | int | float | bool | list[int] | None] = {}
+    asn: bool = False
+    folder: str = ""
+    owner: str = Field("token", pattern=r"^(token|none|[0-9]{1,9})$")
+    view_users: list[int] = []
+    view_groups: list[int] = []
+    change_users: list[int] = []
+    change_groups: list[int] = []
+    duplicate: str = Field("skip", pattern="^(skip|apply)$")
+
+
+class ProfilIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    data: ProfilData
+
+
+class BatchIn(BaseModel):
+    profil: str = Field("", max_length=120)
+    data: ProfilData
+
+
+class MetaBaru(BaseModel):
+    kind: str = Field(pattern="^(tags|correspondents|document_types|storage_paths)$")
+    name: str = Field(min_length=1, max_length=128)
+    path: str = Field("", max_length=1000)
+
+
+@app.get("/api/profiles")
+def profil_daftar(_=Depends(require_login)):
+    return pipeline.daftar()
+
+
+@app.post("/api/profiles")
+def profil_baru(body: ProfilIn, _=Depends(require_login)):
+    return {"id": pipeline.simpan(body.name, body.data.model_dump())}
+
+
+@app.put("/api/profiles/{pid}")
+def profil_ubah(pid: int, body: ProfilIn, _=Depends(require_login)):
+    return {"id": pipeline.simpan(body.name, body.data.model_dump(), pid)}
+
+
+@app.delete("/api/profiles/{pid}")
+def profil_hapus(pid: int, _=Depends(require_login)):
+    pipeline.hapus(pid)
+    return {"ok": True}
+
+
+@app.get("/api/pipeline/meta/{iid}")
+def pipeline_meta(iid: int, _=Depends(require_login)):
+    client(iid)     # 404 kalau bukan Paperless
+    return pipeline.meta(iid)
+
+
+@app.post("/api/pipeline/meta/{iid}")
+def pipeline_meta_baru(iid: int, body: MetaBaru, _=Depends(require_login)):
+    client(iid)
+    return pipeline.buat_meta(iid, body.kind, body.name, body.path)
+
+
+@app.post("/api/pipeline/batch")
+def batch_baru(body: BatchIn, _=Depends(require_login)):
+    return {"id": pipeline.batch_baru(body.profil, body.data.model_dump())}
+
+
+@app.put("/api/pipeline/batch/{bid}/{n}")
+async def batch_file(bid: str, n: int, request: Request, filename: str, mtime: float | None = None,
+                     _=Depends(require_login)):
+    if not 1 <= n <= 999999:
+        raise HTTPException(400, "nomor berkas tidak sah")
+    pipeline.batch(bid)
+    pipeline.cek_ruang(int(request.headers.get("content-length") or 0))
+    name = re.sub(r"[\x00-\x1f/\\]", "_", filename).strip()[:200] or "file"
+    fd, tmp = tempfile.mkstemp(dir=pipeline.tampungan(bid), prefix="unggah-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+        if not os.path.getsize(tmp):
+            raise HTTPException(400, "file kosong")
+        pipeline.terima(bid, n, name, mtime, tmp)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return {"ok": True}
+
+
+@app.post("/api/pipeline/batch/{bid}/start")
+def batch_mulai(bid: str, _=Depends(require_login)):
+    b, n = pipeline.tutup(bid)
+    return {"id": jobs.submit("pipeline", 0, b["data"]["inst"], {
+        "bid": bid, "profil": b["profil"], "data": b["data"], "jumlah": n, "filter": {}, "options": {}})}
+
+
+@app.delete("/api/pipeline/batch/{bid}")
+def batch_buang(bid: str, _=Depends(require_login)):
+    if os.path.exists(os.path.join(pipeline.tampungan(bid), "mulai")):
+        raise HTTPException(400, "Batch sudah dijalankan")
+    pipeline.buang(bid)
+    return {"ok": True}
+
+
+class ImporIn(BaseModel):
+    path: str = Field("", max_length=2000)
+    target: str = ""
+    with_self: bool = True
+    numbers: bool = True
+    photos_to_docs: bool = False
+
+
+class ImporMulai(ImporIn):
+    doc_inst: int | None = None
+    media_inst: int | None = None
+    digest: str
+
+
+def _opt(b):
+    return {k: getattr(b, k) for k in ImporIn.model_fields}
+
+
+@app.get("/api/impor")
+def impor_lihat(path: str = "", _=Depends(require_login)):
+    return impor.telusuri(path)
+
+
+@app.post("/api/impor/preview")
+def impor_preview(body: ImporIn, _=Depends(require_login)):
+    r = impor.rencana(_opt(body))
+    return {**{k: v for k, v in r.items() if k != "files"}, "folders": r["folders"][:3000], "notes": r["notes"][:500],
+            "n_folders": len(r["folders"]), "n_new": sum(b["new"] for b in r["folders"]), "n_notes": len(r["notes"])}
+
+
+@app.post("/api/impor")
+def impor_mulai(body: ImporMulai, _=Depends(require_login)):
+    for iid, kind in ((body.doc_inst, "paperless"), (body.media_inst, "immich")):
+        inst = db.get_instance(iid) if iid else None
+        if iid and (not inst or inst["kind"] != kind):
+            raise HTTPException(400, f"tujuan {kind} tidak sah")
+    if any(j["kind"] == "folder" and j["status"] in ("antri", "berjalan") for j in db.list_jobs(200)):
+        raise HTTPException(409, "Masih ada impor yang berjalan; tunggu selesai atau batalkan dulu")
+    r = impor.rencana(_opt(body))
+    if r["digest"] != body.digest:
+        raise HTTPException(409, "Isi folder sumber atau peta berubah sejak pratinjau; buat pratinjau lagi")
+    if not r["total"]["dok"] + r["total"]["media"] and not any(b["new"] for b in r["folders"]):
+        raise HTTPException(400, "Tidak ada yang bisa diimpor")
+    if r["total"]["dok"] and not body.doc_inst:
+        raise HTTPException(400, "Ada dokumen, tetapi Paperless tujuan belum dipilih")
+    if r["total"]["media"] and not body.media_inst:
+        raise HTTPException(400, "Ada foto/video, tetapi Immich tujuan belum dipilih")
+    return {"id": jobs.submit("folder", body.doc_inst or 0, body.media_inst or 0, {
+        "opt": _opt(body), "doc_inst": body.doc_inst, "media_inst": body.media_inst, "filter": {}, "options": {}})}
 
 
 @app.get("/api/item-thumb/{iid}/{item_id}")

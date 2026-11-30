@@ -67,6 +67,12 @@ CREATE TABLE IF NOT EXISTS folders (
     moving_to TEXT,                  -- nomor tujuan selama pemindahan belum tuntas
     created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS profiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    data TEXT NOT NULL,              -- isian profil pipeline (JSON)
+    created TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_items_job ON job_items(job_id, id);
 """
 
@@ -117,7 +123,7 @@ def init():
         if "kind" not in cols:
             c.execute("ALTER TABLE instances ADD COLUMN kind TEXT NOT NULL DEFAULT 'paperless'")
         # job yang masih berjalan saat container mati -> tandai terhenti
-        c.execute("UPDATE jobs SET status='terhenti', finished=? WHERE status IN ('berjalan','antri')",
+        c.execute("UPDATE jobs SET status='terhenti', message='portal dimulai ulang', finished=? WHERE status IN ('berjalan','antri')",
                   (now(),))
 
 

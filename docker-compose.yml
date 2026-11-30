@@ -17,3 +17,5 @@ services:
       TZ: Asia/Makassar
     volumes:
       - ./data:/data
+      # opsional, untuk menu Impor folder (hanya-baca):
+      # - ./impor:/impor:ro

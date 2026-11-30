@@ -284,4 +284,3 @@ async function fUpload(code, files) {
   }
   for (const w of wait) w.say({ status: "proses", message: "masih diproses Paperless; cek menu Task gagal nanti" }, "antri");
 }
-boot();

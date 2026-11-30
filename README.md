@@ -99,6 +99,24 @@ Untuk update: buka stack di Portainer → *Update the stack* → nyalakan **Re-p
 - Keterbatasan: dokumen di Trash atau yang masih diproses Paperless saat foldernya dipindah tetap memakai nomor lama. *Belum dikelompokkan* di Immich berarti belum punya tag sama sekali.
 - Nama folder hanya ada di `data/portal.db`, jadi backup file itu.
 
+### Pipeline
+
+Profil isian untuk mengunggah banyak dokumen dengan metadata yang sama, pengganti workflow Paperless yang dinyalakan-matikan.
+
+- Isian: koresponden, jenis dokumen, tag, storage path, judul (`{nama}`, `{urut}`, `{tanggal}`), tanggal, ASN, custom field, Nomor Folder, pemilik, dan izin. Profil bisa diisi dari workflow (aksi *Assignment*) yang sudah ada di Paperless.
+- Isian bisa diubah untuk satu batch saja tanpa disimpan ke profil. Profil berlaku untuk satu Paperless.
+- Berkas ditampung di `data/pipeline` lalu dikirim maksimal 3 sekaligus; halaman boleh ditutup setelah unggahan ke portal selesai. Kalau portal dimulai ulang, job dilanjutkan sendiri. Yang gagal disimpan 7 hari untuk *Ulangi yang belum masuk*.
+- Berkas yang isinya sudah ada di Paperless tidak diunggah lagi: dilewati, atau (pilihan profil) isian diterapkan ke dokumen yang ada.
+
+### Impor folder
+
+Untuk memasukkan banyak folder sekaligus, pasang direktori server ke `/impor` (hanya-baca), misalnya `- /disk2/portal-uji/impor:/impor:ro`, salin folder ke sana, lalu buka **Impor folder**: pilih sumber, *Pratinjau*, *Impor sekarang*.
+
+- Susunan folder dan nomor dibuat otomatis. `001 PT Contoh` mendapat nomor 001; yang tanpa nomor mendapat nomor kosong terkecil. Folder bernama sama di tempat yang sama dipakai lagi.
+- Foto/video ke Immich, dokumen ke Paperless (maksimal 3 sekaligus). Jenis lain dan file kosong dilewati. Isi tingkat ke-6 dan seterusnya masuk ke folder tingkat 5-nya.
+- Sumber tidak pernah diubah. Kalau terputus, impor lagi: file yang isinya sudah ada tidak dikirim ulang. File kembar yang sudah ada di folder lain dilaporkan, tidak dipindah.
+- Impor berhenti sendiri kalau sisa disk sumber di bawah 5 GB atau 20 file berturut-turut gagal.
+
 ### Perilaku migrasi
 
 | Status | Arti |

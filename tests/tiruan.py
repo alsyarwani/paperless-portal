@@ -47,9 +47,11 @@ def paperless(docs=()):
         return f
 
     @app.get("/api/documents/")
-    def docs_(custom_field_query: str = "", query: str = "", page: int = 1, page_size: int = 100):
+    def docs_(custom_field_query: str = "", query: str = "", page: int = 1, page_size: int = 100,
+              checksum__iexact: str = ""):
         r = [d for d in st.docs.values() if (not custom_field_query or match(d, json.loads(custom_field_query)))
-             and query.lower() in d["title"].lower()]
+             and query.lower() in d["title"].lower()
+             and (not checksum__iexact or d.get("sha256") == checksum__iexact)]
         p = r[(page - 1) * page_size:page * page_size]
         more = len(r) > page * page_size
         return {"count": len(r), "results": p, "next": None if not more else
@@ -62,8 +64,12 @@ def paperless(docs=()):
         if st.gagal_bulk:
             st.gagal_bulk -= 1
             raise HTTPException(500, "sengaja gagal")
-        assert b["method"] == "modify_custom_fields"
         p = b["parameters"]
+        if b["method"] == "modify_tags":
+            for i in b["documents"]:
+                st.docs[i]["tags"] = sorted(set(st.docs[i].get("tags", [])) | set(p["add_tags"]))
+            return {"result": "OK"}
+        assert b["method"] == "modify_custom_fields"
         for i in b["documents"]:
             cfs = st.docs[i]["custom_fields"]
             cfs[:] = [f for f in cfs if f["field"] not in p["remove_custom_fields"]
@@ -74,15 +80,57 @@ def paperless(docs=()):
     @app.post("/api/documents/post_document/")
     async def post(r: Request):
         f = await r.form()
+        if st.gagal_post:
+            st.gagal_post -= 1
+            raise HTTPException(500, "sengaja gagal")
         i = max(st.docs, default=0) + 1
+        data = await f["document"].read()
         st.docs[i] = {"id": i, "title": f["document"].filename.rsplit(".", 1)[0], "created": "2026-02-01",
-                      "original_file_name": f["document"].filename, "size": len(await f["document"].read()),
-                      "custom_fields": [{"field": int(k), "value": v} for k, v in json.loads(f["custom_fields"]).items()]}
+                      "original_file_name": f["document"].filename, "size": len(data),
+                      "sha256": hashlib.sha256(data).hexdigest(),
+                      "custom_fields": [{"field": int(k), "value": v} for k, v in json.loads(f.get("custom_fields") or "{}").items()],
+                      **{k: f[k] for k in ("correspondent", "document_type", "storage_path", "archive_serial_number") if k in f},
+                      "tags": sorted(int(t) for t in f.getlist("tags"))}
+        if "title" in f:
+            st.docs[i]["title"] = f["title"]
+        if "created" in f:
+            st.docs[i]["created"] = f["created"]
         return "task-%d" % i
 
     @app.get("/api/tasks/")
     def tasks(task_id: str = ""):
-        return [{"task_id": task_id, "status": "SUCCESS", "related_document": 1}]
+        return [{"task_id": task_id, "status": "SUCCESS", "related_document": int(task_id.split("-")[1])}]
+
+    @app.get("/api/documents/next_asn/")
+    def asn():
+        return 40
+
+    @app.patch("/api/documents/{i}/")
+    async def patch(i: int, r: Request):
+        st.docs[i].update(await r.json())
+        return st.docs[i]
+
+    st.meta = {"tags": ["halal", "2026"], "correspondents": ["MUI"], "document_types": ["SK Halal"],
+               "storage_paths": ["sk"], "users": ["uji"], "groups": ["tim"]}
+    st.workflows, st.gagal_post = [], 0
+    for kind in st.meta:
+        def lihat(kind=kind):
+            k = "username" if kind == "users" else "name"
+            return {"results": [{"id": n + 1, k: x} for n, x in enumerate(st.meta[kind])], "next": None}
+
+        async def buat(r: Request, kind=kind):
+            st.meta[kind].append((await r.json())["name"])
+            return {"id": len(st.meta[kind]), "name": st.meta[kind][-1]}
+        app.get(f"/api/{kind}/")(lihat)
+        app.post(f"/api/{kind}/")(buat)
+
+    @app.get("/api/workflows/")
+    def wf():
+        return {"results": st.workflows, "next": None}
+
+    @app.get("/api/documents/{i}/")
+    def doc(i: int):
+        return st.docs[i]
 
     @app.get("/api/documents/{i}/thumb/")
     def thumb(i: int):

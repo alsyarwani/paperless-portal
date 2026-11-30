@@ -48,7 +48,7 @@ function go(page, arg) {
   $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === page || (page === "job" && a.dataset.page === "jobs")));
   if (page !== "job") { clearInterval(jobTimer); currentJob = null; }
   history.replaceState(null, "", "#" + (page === "job" ? "job-" + arg : page));
-  ({ dash: loadDash, search: initSearch, folders: initFolders, migrate: initMigrate, jobs: loadJobs, job: () => openJob(+arg),
+  ({ dash: loadDash, search: initSearch, folders: initFolders, pipeline: initPipeline, impor: initImpor, migrate: initMigrate, jobs: loadJobs, job: () => openJob(+arg),
      check: initCheck, tasks: initTasks, settings: loadSettings })[page]?.();
 }
 $("#nav").addEventListener("click", (e) => { if (e.target.dataset.page) go(e.target.dataset.page); });
@@ -201,7 +201,8 @@ $("#impBtn").onclick = guard(async () => {
 });
 
 /* ------------------------------------------------------------------ jobs */
-const kindLabel = (j) => (j.kind === "migrate" ? "Migrasi" : "Hapus dari sumber") + (j.params?.options?.dry_run ? (j.kind === "migrate" ? " (dry-run)" : " (pratinjau)") : "");
+const kindLabel = (j) => j.kind === "folder" ? "Impor folder" : j.kind === "pipeline" ? "Pipeline" : (j.kind === "migrate" ? "Migrasi" : "Hapus dari sumber") + (j.params?.options?.dry_run ? (j.kind === "migrate" ? " (dry-run)" : " (pratinjau)") : "");
+const jobArah = (j) => j.kind === "pipeline" ? `${esc(j.params.profil || "tanpa profil")} → ${esc(j.dst_name)}` : j.kind === "folder" ? `/impor/${esc(j.params.opt.path)} → folder ${esc(j.params.opt.target || "paling atas")} (${[j.src_name, j.dst_name].filter((n) => n !== "?").map(esc).join(" + ")})` : `${esc(j.src_name)} → ${esc(j.dst_name)}`;
 function filterLabel(f = {}) {
   return [f.storage_path && `storage path: ${f.storage_path}`, f.tags?.length && `tag: ${f.tags.join(" + ")}`,
           f.any_tags?.length && `salah satu tag: ${f.any_tags.join(", ")}`, f.query && `query: ${f.query}`].filter(Boolean).join(" · ");
@@ -209,7 +210,7 @@ function filterLabel(f = {}) {
 const loadJobs = guard(async () => {
   const jobs = await api("/api/jobs");
   $("#jobList").innerHTML = jobs.length ? `<table class="tbl"><thead><tr><th>#</th><th>Jenis</th><th>Arah</th><th>Filter</th><th>Status</th><th class="num">Progres</th><th class="num">OK</th><th class="num">Dup</th><th class="num">Gagal</th><th>Dibuat</th></tr></thead><tbody>
-    ${jobs.map((j) => `<tr class="click" data-job="${j.id}"><td>${j.id}</td><td>${kindLabel(j)}</td><td>${esc(j.src_name)} → ${esc(j.dst_name)}</td>
+    ${jobs.map((j) => `<tr class="click" data-job="${j.id}"><td>${j.id}</td><td>${kindLabel(j)}</td><td>${jobArah(j)}</td>
       <td class="msg">${esc(filterLabel(j.params.filter))}</td><td><span class="badge ${j.status}">${j.status}</span></td>
       <td class="num">${fmt(j.done)}/${fmt(j.total)}</td><td class="num">${fmt(j.ok)}</td><td class="num">${fmt(j.dup)}</td><td class="num">${fmt(j.fail)}</td><td class="small">${esc(j.created.replace("T", " "))}</td></tr>`).join("")}
     </tbody></table>` : `<div class="panel muted">Belum ada job.</div>`;
@@ -230,17 +231,18 @@ async function refreshJob(first) {
   const id = currentJob; if (!id) return;
   const j = await api(`/api/jobs/${id}`); jobCache = j;
   $("#jobTitle").textContent = `Job #${j.id}: ${kindLabel(j)}`;
-  $("#jobMeta").innerHTML = `${esc(j.src_name)} → ${esc(j.dst_name)} · ${esc(filterLabel(j.params.filter))} · status <span class="badge ${j.status}">${j.status}</span>${j.message ? ` · <span class="err">${esc(j.message)}</span>` : ""}`;
+  $("#jobMeta").innerHTML = `${jobArah(j)} · ${esc(filterLabel(j.params.filter))} · status <span class="badge ${j.status}">${j.status}</span>${j.message ? ` · <span class="err">${esc(j.message)}</span>` : ""}`;
   const pct = j.total ? Math.round((j.done / j.total) * 100) : (j.status === "selesai" ? 100 : 0);
   $("#jobBar").style.width = pct + "%";
-  const labels = j.kind === "migrate" ? [["done", "diproses"], ["total", "total"], ["ok", j.params.options.dry_run ? "akan disalin" : "sukses"], ["dup", "duplikat"], ["fail", "gagal"], ["skipped", "dilewati (sudah tersalin)"]]
+  const labels = ["folder", "pipeline"].includes(j.kind) ? [["done", "diproses"], ["total", "total"], ["ok", "masuk"], ["dup", "kembar"], ["fail", "gagal"], ["skipped", "dilewati"]] : j.kind === "migrate" ? [["done", "diproses"], ["total", "total"], ["ok", j.params.options.dry_run ? "akan disalin" : "sukses"], ["dup", "duplikat"], ["fail", "gagal"], ["skipped", "dilewati (sudah tersalin)"]]
                                       : [["done", "diverifikasi"], ["total", "total"], ["ok", "terverifikasi"], ["skipped", "tidak dihapus"], ["fail", "error"], ["deleted", "terhapus"]];
   $("#jobCounts").innerHTML = labels.map(([k, l]) => `<span><b>${fmt(j[k])}</b> ${l}</span>`).join("");
   const running = ["berjalan", "antri"].includes(j.status);
   $("#jobCancel").classList.toggle("hidden", !running);
+  $("#jobResume").classList.toggle("hidden", !j.resumable);
 
   if (first) {
-    const statuses = j.kind === "migrate" ? ["OK", "AKAN_DISALIN", "DUPLIKAT", "GAGAL", "DILEWATI", "INFO"] : ["SIAP_HAPUS", "DIHAPUS", "DILEWATI", "TIDAK_ADA_DI_TARGET", "VERIFIKASI_GAGAL", "INFO"];
+    const statuses = ["folder", "pipeline"].includes(j.kind) ? ["OK", "DUPLIKAT", "GAGAL", "DILEWATI", "INFO"] : j.kind === "migrate" ? ["OK", "AKAN_DISALIN", "DUPLIKAT", "GAGAL", "DILEWATI", "INFO"] : ["SIAP_HAPUS", "DIHAPUS", "DILEWATI", "TIDAK_ADA_DI_TARGET", "VERIFIKASI_GAGAL", "INFO"];
     $("#jobFilter").innerHTML = `<span class="chip on" data-s="">Semua</span>` + statuses.map((s) => `<span class="chip" data-s="${s}">${s}</span>`).join("");
     $("#jobFilter").onclick = (e) => {
       const c = e.target.closest(".chip"); if (!c) return;
@@ -271,6 +273,7 @@ async function loadItems(j) {
   } while (items.length >= 500);
 }
 $("#jobCancel").onclick = guard(async () => { if (confirm("Batalkan job ini?")) { await api(`/api/jobs/${currentJob}/cancel`, { method: "POST" }); toast("Pembatalan diminta; job berhenti setelah dokumen yang sedang diproses."); } });
+$("#jobResume").onclick = guard(async () => { const id = currentJob; await api(`/api/jobs/${id}/resume`, { method: "POST" }); await openJob(id); });
 $("#delGo").onclick = guard(async () => {
   if ($("#delConfirm").value.trim() !== "HAPUS") throw new Error("Ketik HAPUS untuk konfirmasi.");
   const j = jobCache;

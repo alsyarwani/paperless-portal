@@ -3,6 +3,7 @@
 Portal hanya menyimpan nomor + nama folder. Nomor ditulis ke custom field Paperless (teks) dan tag Immich,
 jadi pengelompokan tetap ada di Paperless/Immich walau portal hilang.
 """
+import hashlib
 import json
 import mimetypes
 import os
@@ -391,7 +392,7 @@ class _Multipart:
         b = uuid.uuid4().hex
         self.content_type = f"multipart/form-data; boundary={b}"
         safe = re.sub(r'[\r\n"\\]', "_", fname)
-        head = "".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields.items())
+        head = "".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in (fields.items() if isinstance(fields, dict) else fields))
         head += (f'--{b}\r\nContent-Disposition: form-data; name="{file_field}"; filename="{safe}"\r\n'
                  f'Content-Type: {mimetypes.guess_type(fname)[0] or "application/octet-stream"}\r\n\r\n')
         h, t = head.encode(), f"\r\n--{b}--\r\n".encode()
@@ -414,11 +415,37 @@ class _Multipart:
         self.parts[1].close()
 
 
+def _find_same(pl, path):
+    """Dokumen dengan isi berkas identik. Paperless v3 memakai SHA-256, versi lama MD5; v3 menerima berkas
+    kembar tanpa menolak, jadi harus diperiksa sebelum dikirim."""
+    v = pl.version().split(".")[0]
+    for algo in ("sha256",) if v.isdigit() and int(v) >= 3 else ("sha256", "md5"):
+        with open(path, "rb") as f:
+            found = pl.find_by_checksum(hashlib.file_digest(f, algo).hexdigest())
+        if found:
+            return found
+    return None
+
+
+def _immich_duplikat(im, asset_id, code):
+    old = _code_from_tags(im.asset(asset_id).get("tags"))
+    if old and old != code:
+        return {"status": "duplikat", "message": f"sudah ada di folder {old} ({path_name(old)}), tidak dipindah"}
+    im.tag_assets(im.upsert_tag(_leaf(code)), [asset_id])
+    return {"status": "duplikat", "id": asset_id,
+            "message": "sudah ada di folder ini" if old else "sudah ada di Immich; diberi nomor folder ini"}
+
+
 def upload(code, inst_id, path, filename, mtime=None):
     get(valid(code))
     _ensure_not_moving(code)
     cl = client_for(inst_id, 600)
     if isinstance(cl, Immich):
+        ada = cl.find_same(path)
+        if ada and ada.get("isTrashed"):
+            return {"status": "duplikat", "message": "ada di sampah Immich; pulihkan di sana dulu"}
+        if ada:
+            return _immich_duplikat(cl, ada["assetId"], code)
         ts = datetime.fromtimestamp(mtime or datetime.now().timestamp(), timezone.utc)
         iso = ts.strftime("%Y-%m-%dT%H:%M:%S.") + f"{ts.microsecond // 1000:03d}Z"
         fields = {"fileCreatedAt": iso, "fileModifiedAt": iso, "filename": filename}
@@ -430,13 +457,20 @@ def upload(code, inst_id, path, filename, mtime=None):
         finally:
             body.close()
         if r["status"] == "duplicate":
-            old = _code_from_tags(cl.asset(r["id"]).get("tags"))
-            if old and old != code:
-                return {"status": "duplikat", "message": f"sudah ada di folder {old} ({path_name(old)}), tidak dipindah"}
+            return _immich_duplikat(cl, r["id"], code)
         cl.tag_assets(cl.upsert_tag(_leaf(code)), [r["id"]])
-        return {"status": "duplikat" if r["status"] == "duplicate" else "ok", "id": r["id"],
-                "message": "sudah ada di Immich; diberi nomor folder ini" if r["status"] == "duplicate" else ""}
+        return {"status": "ok", "id": r["id"], "message": ""}
     fid = field_id(cl, create_missing=True)
+    same = _find_same(cl, path)
+    if same:
+        d = cl.get(f"/api/documents/{same}/").json()
+        old = next((f["value"] for f in d.get("custom_fields") or [] if f["field"] == fid), None)
+        if old and old != code:
+            return {"status": "duplikat", "message": f"sudah ada di folder {old} ({path_name(old)}), tidak dipindah"}
+        if not old:
+            _set_paperless(cl, [same], code)
+        return {"status": "duplikat", "id": str(same),
+                "message": "sudah ada di folder ini" if old else "sudah ada di Paperless; diberi nomor folder ini"}
     body = _Multipart({"custom_fields": json.dumps({str(fid): code})}, filename, path, "document")
     try:
         task = cl.post("/api/documents/post_document/", data=body, timeout=600,

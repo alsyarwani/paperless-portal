@@ -3,11 +3,13 @@ import queue
 import threading
 import traceback
 
-from . import db
+from . import db, impor, pipeline
 from .engine import run_delete, run_migrate
 from .paperless import Paperless
 
 _q = queue.Queue()
+_q_impor = queue.Queue()   # impor bisa berhari-hari; jangan menahan yang lain
+_q_pipa = queue.Queue()
 _cancel = {}
 _worker = None
 
@@ -51,6 +53,12 @@ def _run(jid):
     ctx = JobContext(job)
     db.update_job(jid, status="berjalan", started=db.now())
     try:
+        if job["kind"] == "folder":
+            db.update_job(jid, status=impor.jalankan(ctx, job["params"]), finished=db.now())
+            return
+        if job["kind"] == "pipeline":
+            db.update_job(jid, status=pipeline.jalankan(ctx, job["params"]), finished=db.now())
+            return
         src = client_for(job["src_instance"])
         dst = client_for(job["dst_instance"])
         mapping = db.get_mapping(job["src_instance"], job["dst_instance"])
@@ -65,9 +73,9 @@ def _run(jid):
         _cancel.pop(jid, None)
 
 
-def _loop():
+def _loop(q):
     while True:
-        jid = _q.get()
+        jid = q.get()
         try:
             ev = _cancel.get(jid)
             if ev and ev.is_set():
@@ -75,21 +83,38 @@ def _loop():
                 continue
             _run(jid)
         finally:
-            _q.task_done()
+            q.task_done()
 
 
 def start():
     global _worker
     if _worker is None:
-        _worker = threading.Thread(target=_loop, daemon=True, name="job-worker")
+        _worker = threading.Thread(target=_loop, args=(_q,), daemon=True, name="job-worker")
         _worker.start()
+        threading.Thread(target=_loop, args=(_q_impor,), daemon=True, name="impor-worker").start()
+        threading.Thread(target=_loop, args=(_q_pipa,), daemon=True, name="pipeline-worker").start()
+        pipeline.bersihkan()
+        for j in db.list_jobs(500):      # portal sempat mati di tengah jalan: lanjutkan sendiri
+            if j["kind"] == "pipeline" and j["status"] == "terhenti" and j["message"] == "portal dimulai ulang":
+                resume(j["id"])
 
 
 def submit(kind, src_i, dst_i, params):
     jid = db.create_job(kind, src_i, dst_i, params)
     _cancel[jid] = threading.Event()
-    _q.put(jid)
+    {"folder": _q_impor, "pipeline": _q_pipa}.get(kind, _q).put(jid)
     return jid
+
+
+def resume(jid):
+    """Jalankan lagi job pipeline yang masih punya berkas di tampungan."""
+    j = db.get_job(jid)
+    if not j or j["kind"] != "pipeline" or j["status"] in ("antri", "berjalan") or not pipeline.ada(j["params"]["bid"]):
+        return False
+    _cancel[jid] = threading.Event()
+    db.update_job(jid, status="antri", message="", finished=None)
+    _q_pipa.put(jid)
+    return True
 
 
 def cancel(jid):

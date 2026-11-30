@@ -5,6 +5,8 @@ dipakai folder). Filter tag Immich selalu ikut sub-tag, jadi:
   isi folder itu saja      -> tag ".../001/003/000"
   folder beserta subfolder -> tag ".../001/003"
 """
+import hashlib
+
 import requests
 
 from .paperless import PaperlessError
@@ -66,6 +68,16 @@ class Immich:
 
     def asset(self, asset_id):
         return self.json("GET", f"/assets/{asset_id}")
+
+    def find_same(self, path):
+        """Aset dengan isi identik ({assetId, isTrashed}) tanpa mengunggah; None kalau belum ada / tidak didukung."""
+        with open(path, "rb") as f:
+            sha1 = hashlib.file_digest(f, "sha1").hexdigest()
+        try:
+            r = self.json("POST", "/assets/bulk-upload-check", json={"assets": [{"id": "x", "checksum": sha1}]})["results"][0]
+        except PaperlessError:
+            return None
+        return r if r.get("action") == "reject" and r.get("reason") == "duplicate" and r.get("assetId") else None
 
     # ------------------------------------------------------------ cari
     def search(self, tag_ids, page=1, size=100, query=None):
