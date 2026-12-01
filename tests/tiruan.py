@@ -15,6 +15,10 @@ def paperless(docs=()):
     st.docs = {i + 1: {"id": i + 1, "title": t, "original_file_name": t + ".pdf", "created": "2026-01-0%d" % (i % 9 + 1),
                        "custom_fields": []} for i, t in enumerate(docs)}
     st.fields, st.gagal_bulk = [], 0
+    st.tolak_kembar, st.hanya_baca, st.sembunyi = False, set(), {}     # sembunyi: {token: {id dokumen}}
+
+    def lihat_doc(r, i):
+        return i in st.docs and i not in st.sembunyi.get(r.headers.get("authorization", ""), ())
 
     def match(d, q):
         if q[0] == "OR":
@@ -47,9 +51,9 @@ def paperless(docs=()):
         return f
 
     @app.get("/api/documents/")
-    def docs_(custom_field_query: str = "", query: str = "", page: int = 1, page_size: int = 100,
-              checksum__iexact: str = ""):
-        r = [d for d in st.docs.values() if (not custom_field_query or match(d, json.loads(custom_field_query)))
+    def docs_(req: Request, custom_field_query: str = "", query: str = "", page: int = 1, page_size: int = 100,
+              checksum__iexact: str = "", id__in: str = ""):
+        r = [d for d in st.docs.values() if lihat_doc(req, d["id"]) and (not id__in or str(d["id"]) in id__in.split(",")) and (not custom_field_query or match(d, json.loads(custom_field_query)))
              and query.lower() in d["title"].lower()
              and (not checksum__iexact or d.get("sha256") == checksum__iexact)]
         p = r[(page - 1) * page_size:page * page_size]
@@ -64,6 +68,8 @@ def paperless(docs=()):
         if st.gagal_bulk:
             st.gagal_bulk -= 1
             raise HTTPException(500, "sengaja gagal")
+        if st.hanya_baca & set(b["documents"]):
+            raise HTTPException(403, "Insufficient permissions")
         p = b["parameters"]
         if b["method"] == "modify_tags":
             for i in b["documents"]:
@@ -85,6 +91,9 @@ def paperless(docs=()):
             raise HTTPException(500, "sengaja gagal")
         i = max(st.docs, default=0) + 1
         data = await f["document"].read()
+        lama = next((d["id"] for d in st.docs.values() if d.get("sha256") == hashlib.sha256(data).hexdigest()), None)
+        if lama and st.tolak_kembar:
+            return "dup-%d" % lama
         st.docs[i] = {"id": i, "title": f["document"].filename.rsplit(".", 1)[0], "created": "2026-02-01",
                       "original_file_name": f["document"].filename, "size": len(data),
                       "sha256": hashlib.sha256(data).hexdigest(),
@@ -99,6 +108,10 @@ def paperless(docs=()):
 
     @app.get("/api/tasks/")
     def tasks(task_id: str = ""):
+        if task_id.startswith("dup-"):
+            n = int(task_id[4:])
+            return [{"task_id": task_id, "status": "FAILURE", "related_document": n, "duplicate_documents": [],
+                     "result": f"Not consuming: It is a duplicate of document #{n}"}]
         return [{"task_id": task_id, "status": "SUCCESS", "related_document": int(task_id.split("-")[1])}]
 
     @app.get("/api/documents/next_asn/")
@@ -129,8 +142,10 @@ def paperless(docs=()):
         return {"results": st.workflows, "next": None}
 
     @app.get("/api/documents/{i}/")
-    def doc(i: int):
-        return st.docs[i]
+    def doc(i: int, req: Request):
+        if not lihat_doc(req, i):
+            raise HTTPException(404, "No Document matches the given query.")
+        return {**st.docs[i], "user_can_change": i not in st.hanya_baca}
 
     @app.get("/api/documents/{i}/thumb/")
     def thumb(i: int):

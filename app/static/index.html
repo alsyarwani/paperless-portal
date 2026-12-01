@@ -29,6 +29,7 @@
       <a data-page="folders">Folder</a>
       <a data-page="pipeline">Pipeline</a>
       <a data-page="impor">Impor folder</a>
+      <a data-page="rekap">Rekap duplikat</a>
       <a data-page="search">Cari</a>
       <a data-page="migrate">Migrasi</a>
       <a data-page="jobs">Riwayat job</a>
@@ -93,6 +94,26 @@
           <div id="fList"></div>
           <button class="btn mt hidden" id="fMore">Muat lagi</button>
         </div>
+      </div>
+    </section>
+
+    <!-- REKAP DUPLIKAT -->
+    <section id="page-rekap" class="page hidden">
+      <header class="ph"><h1>Rekap duplikat</h1></header>
+      <div class="chips" id="rTabs"><span class="chip on" data-rt="ganda">Di beberapa folder</span><span class="chip" data-rt="tahan">Tertahan (tidak terbaca)</span></div>
+      <div id="rGanda">
+        <p class="muted small">Satu file yang tampil di lebih dari satu folder. Filenya tetap satu; yang diputuskan hanya petanya: <b>Lepas</b> dari salah satu folder, atau <b>Biarkan</b>.
+          Kalau nanti muncul di folder lain lagi, file itu kembali ke daftar ini.</p>
+        <div class="row gap mb"><select id="gShow"><option value="0">Perlu diputuskan</option><option value="1">Sudah dibiarkan</option><option value="">Semua</option></select>
+          <input id="gQ" class="grow" placeholder="Saring nama file atau folder…">
+          <button class="btn" id="gAll">Biarkan semua yang tampil</button><a class="btn" href="/api/rekap/ganda/csv" download>Unduh CSV</a></div>
+        <p id="gInfo" class="small"></p><div id="gList"></div>
+      </div>
+      <div id="rTahan" class="hidden">
+        <p class="muted small">File yang ditolak Paperless karena isinya sama dengan dokumen yang <b>tidak bisa dibaca program</b> (biasanya milik user lain, atau ada di sampah).
+          File ini belum masuk ke folder. Minta pemiliknya memberi hak baca, lalu klik <b>Periksa ulang</b>: yang sudah terbaca langsung dirujuk di foldernya, tanpa unggah lagi.</p>
+        <div class="row gap mb"><button class="btn primary" id="rCheck">Periksa ulang</button><a class="btn" href="/api/rekap/csv" download>Unduh CSV</a></div>
+        <p id="rInfo" class="small"></p><div id="rList"></div>
       </div>
     </section>
 

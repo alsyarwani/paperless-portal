@@ -1,8 +1,16 @@
 """Klien REST API Paperless-ngx (sinkron, berbasis requests)."""
+import re
+
 import requests
 
 PAGE_SIZE = 100
 MAX_API_VERSION = 9  # versi API tertinggi yang dipakai portal; diturunkan otomatis untuk Paperless lama
+
+
+def duplicate_of(result):
+    """Nomor dokumen kembaran dari pesan task Paperless (v2: "duplicate of Judul (#12)", v3: "duplicate of document #12")."""
+    m = re.search(r"It is a duplicate of .*#(\d+)", str(result or ""), re.S)
+    return int(m[1]) if m else None
 
 
 class PaperlessError(RuntimeError):
@@ -172,6 +180,8 @@ class Paperless:
             res = [t for t in res if t.get("task_id") in (None, task_id)] or res
             if res:
                 t = res[0]
+                if duplicate_of(t.get("result")):   # jangan dianggap salinan baru
+                    return None, t.get("result")
                 if t["status"] == "SUCCESS" and t.get("related_document"):
                     return int(t["related_document"]), None
                 if t["status"] in ("FAILURE", "REVOKED"):

@@ -236,7 +236,7 @@ def jalankan(ctx, params):
 
     def hasil(rel, code, status, msg=""):
         ctx.item(None, rel, status, None, f"{code or ''} {msg}".strip())
-        ctx.bump(done=1, **{{"OK": "ok", "DUPLIKAT": "dup", "GAGAL": "fail", "DILEWATI": "skipped"}[status]: 1})
+        ctx.bump(done=1, **{{"OK": "ok", "DUPLIKAT": "dup", "TERTAHAN": "dup", "GAGAL": "fail", "DILEWATI": "skipped"}[status]: 1})
 
     def periksa():
         for w in list(nunggu):
@@ -250,6 +250,8 @@ def jalankan(ctx, params):
             nunggu.remove(w)
             if s["status"] == "ok":
                 hasil(rel, code, "OK")
+            elif s["status"] in ("duplikat", "tertahan"):
+                hasil(rel, code, s["status"].upper(), s["message"])
             else:
                 hasil(rel, code, "GAGAL", s.get("message") or "belum selesai diproses Paperless setelah 2 jam; cek di Paperless")
 
@@ -286,7 +288,7 @@ def jalankan(ctx, params):
                 if ctx.cancelled():
                     berhenti = "dibatalkan"
                     break
-            s = folders.upload(code, inst, fp, _nama(os.path.basename(fp)), mtime)
+            s = folders.upload(code, inst, fp, _nama(os.path.basename(fp)), mtime, rel)
             beruntun = 0
         except Exception as e:  # noqa
             hasil(rel, code, "GAGAL", str(e)[:400])

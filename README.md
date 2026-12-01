@@ -99,6 +99,21 @@ Untuk update: buka stack di Portainer → *Update the stack* → nyalakan **Re-p
 - Keterbatasan: dokumen di Trash atau yang masih diproses Paperless saat foldernya dipindah tetap memakai nomor lama. *Belum dikelompokkan* di Immich berarti belum punya tag sama sekali.
 - Nama folder hanya ada di `data/portal.db`, jadi backup file itu.
 
+### Duplikat di folder
+
+Folder hanya peta, jadi berkas yang isinya sudah ada di Paperless tidak disimpan dua kali:
+
+| Keadaan dokumen kembarannya | Yang terjadi |
+|---|---|
+| Terbaca dan boleh diubah, belum punya folder | Diberi nomor folder ini. |
+| Terbaca, tetapi sudah di folder lain atau hanya hak baca | Folder ini **merujuk** ke sana (tanda *↪ rujukan*). Rujukan disimpan di portal, dokumennya tidak diubah. |
+| Terbaca lewat instance lain yang URL-nya sama (token user lain) | Sama seperti di atas, lewat token itu. |
+| Tidak terbaca (milik user lain, atau di sampah) | Masuk menu **Rekap duplikat** dengan nomor dokumennya; bisa diunduh CSV. Setelah hak baca diberikan, *Periksa ulang* langsung membuat rujukan tanpa unggah lagi. |
+
+File yang tampil di lebih dari satu folder terdaftar di **Rekap duplikat → Di beberapa folder** untuk diputuskan: *Lepas* dari salah satu folder (kalau yang dilepas nomor utamanya, nomor diserahkan ke folder lain) atau *Biarkan*. Filenya tidak pernah dihapus.
+
+Paperless 3 bawaannya menerima berkas kembar sebagai salinan baru, dan portal tidak bisa tahu ada kembaran milik user lain. Supaya ditolak dan masuk rekap, pasang `PAPERLESS_CONSUMER_DELETE_DUPLICATES=true` di Paperless.
+
 ### Pipeline
 
 Profil isian untuk mengunggah banyak dokumen dengan metadata yang sama, pengganti workflow Paperless yang dinyalakan-matikan.
@@ -114,7 +129,7 @@ Untuk memasukkan banyak folder sekaligus, pasang direktori server ke `/impor` (h
 
 - Susunan folder dan nomor dibuat otomatis. `001 PT Contoh` mendapat nomor 001; yang tanpa nomor mendapat nomor kosong terkecil. Folder bernama sama di tempat yang sama dipakai lagi.
 - Foto/video ke Immich, dokumen ke Paperless (maksimal 3 sekaligus). Jenis lain dan file kosong dilewati. Isi tingkat ke-6 dan seterusnya masuk ke folder tingkat 5-nya.
-- Sumber tidak pernah diubah. Kalau terputus, impor lagi: file yang isinya sudah ada tidak dikirim ulang. File kembar yang sudah ada di folder lain dilaporkan, tidak dipindah.
+- Sumber tidak pernah diubah. Kalau terputus, impor lagi: file yang isinya sudah ada tidak dikirim ulang. File kembar tidak disalin; foldernya merujuk ke dokumen yang sudah ada.
 - Impor berhenti sendiri kalau sisa disk sumber di bawah 5 GB atau 20 file berturut-turut gagal.
 
 ### Perilaku migrasi

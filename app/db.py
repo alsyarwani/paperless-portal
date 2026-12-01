@@ -73,6 +73,41 @@ CREATE TABLE IF NOT EXISTS profiles (
     data TEXT NOT NULL,              -- isian profil pipeline (JSON)
     created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS refs (      -- rujukan: file tampil di folder ini, nomornya tidak ditulis di filenya
+    code TEXT NOT NULL,
+    inst INTEGER NOT NULL,
+    item TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL,
+    PRIMARY KEY (code, inst, item)
+);
+CREATE TABLE IF NOT EXISTS blocked (   -- rekap: ditolak Paperless karena kembar dengan dokumen yang tidak terbaca
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL,
+    inst INTEGER NOT NULL,
+    dup TEXT NOT NULL DEFAULT '',    -- nomor dokumen yang disebut Paperless
+    name TEXT NOT NULL,
+    sha TEXT NOT NULL,
+    trash INTEGER NOT NULL DEFAULT 0,
+    created TEXT NOT NULL,
+    checked TEXT,
+    UNIQUE (code, inst, sha)
+);
+CREATE TABLE IF NOT EXISTS kept (      -- keputusan "biarkan": file ini memang boleh ada di folder itu juga
+    code TEXT NOT NULL,
+    inst INTEGER NOT NULL,
+    item TEXT NOT NULL,
+    PRIMARY KEY (code, inst, item)
+);
+CREATE TABLE IF NOT EXISTS sent (      -- kiriman yang hasilnya belum diketahui
+    task TEXT NOT NULL,
+    inst INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    sha TEXT NOT NULL,
+    created TEXT NOT NULL,
+    PRIMARY KEY (inst, task)
+);
 CREATE INDEX IF NOT EXISTS idx_items_job ON job_items(job_id, id);
 """
 
@@ -174,6 +209,8 @@ def save_instance(name, url, token, verify_tls=True, iid=None, enabled=True, kin
 def delete_instance(iid):
     with conn() as c:
         c.execute("DELETE FROM instances WHERE id=?", (iid,))
+        for t in ("refs", "blocked", "sent", "kept"):
+            c.execute(f"DELETE FROM {t} WHERE inst=?", (iid,))
 
 
 # ------------------------------------------------------------------ mappings

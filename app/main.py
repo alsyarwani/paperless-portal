@@ -468,6 +468,7 @@ class MoveIn(BaseModel):
 class ItemRef(BaseModel):
     inst: int
     id: str = Field(pattern=r"^(\d+|[0-9a-fA-F-]{36})$")
+    ref: str | None = None      # nomor folder tempat rujukannya, kalau yang dipilih hanya rujukan
 
 
 class AssignIn(BaseModel):
@@ -518,6 +519,7 @@ def folder_items(code: str = "", recursive: bool = False, scope: str = "folder",
                 continue
             seen.add(key)
             it["path"] = folders.path_name(it["code"], names) if it["code"] else None
+            it["home_path"] = folders.path_name(it["home"], names) if it.get("home") else None
             keep.append(it)
         r["results"] = keep
     return out
@@ -563,6 +565,80 @@ async def folder_upload(code: str, request: Request, inst: int, filename: str, m
         return await run_in_threadpool(folders.upload, code, inst, tmp, name, mtime)
     finally:
         os.unlink(tmp)
+
+
+@app.get("/api/rekap")
+def rekap(_=Depends(require_login)):
+    return folders.list_blocked()
+
+
+@app.post("/api/rekap/periksa")
+def rekap_periksa(_=Depends(require_login)):
+    return folders.recheck()
+
+
+class RekapHapus(BaseModel):
+    ids: list[int] = Field(max_length=20000)
+
+
+@app.post("/api/rekap/hapus")
+def rekap_hapus(body: RekapHapus, _=Depends(require_login)):
+    folders.delete_blocked(body.ids)
+    return {"ok": True}
+
+
+@app.get("/api/rekap/csv")
+def rekap_csv(_=Depends(require_login)):
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["folder", "nama_folder", "file", "paperless", "kembar_dengan", "alamat", "di_sampah", "dicatat", "terakhir_diperiksa"])
+    for r in folders.list_blocked()["rows"]:
+        w.writerow([r["code"], r["path"], r["name"], r["inst_name"], r["dup"], r["link"], "ya" if r["trash"] else "", r["created"], r["checked"] or ""])
+    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": 'attachment; filename="rekap-duplikat.csv"'})
+
+
+class GandaItem(ItemRef):
+    codes: list[str] = Field(min_length=2, max_length=200)
+
+
+class GandaKeep(BaseModel):
+    items: list[GandaItem] = Field(max_length=20000)
+    keep: bool = True
+
+
+class GandaLepas(ItemRef):
+    code: str
+
+
+@app.get("/api/rekap/ganda")
+def ganda(_=Depends(require_login)):
+    return folders.list_multi()
+
+
+@app.post("/api/rekap/ganda/keputusan")
+def ganda_keep(body: GandaKeep, _=Depends(require_login)):
+    folders.keep_multi([i.model_dump() for i in body.items], body.keep)
+    return {"ok": True}
+
+
+@app.post("/api/rekap/ganda/lepas")
+def ganda_lepas(body: GandaLepas, _=Depends(require_login)):
+    folders.detach(body.inst, body.id, body.code)
+    return {"ok": True}
+
+
+@app.get("/api/rekap/ganda/csv")
+def ganda_csv(_=Depends(require_login)):
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["file", "tersimpan_di", "id", "alamat", "folder", "nama_folder", "jenis", "keputusan"])
+    for r in folders.list_multi()["rows"]:
+        for p in r["places"]:
+            w.writerow([r["title"], r["inst_name"], r["id"], r["link"], p["code"], p["path"], "nomor utama" if p["home"] else "rujukan",
+                        "dibiarkan" if r["kept"] else "belum diputuskan"])
+    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": 'attachment; filename="file-di-beberapa-folder.csv"'})
 
 
 @app.get("/api/folder-task")

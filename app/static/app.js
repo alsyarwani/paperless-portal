@@ -48,7 +48,7 @@ function go(page, arg) {
   $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === page || (page === "job" && a.dataset.page === "jobs")));
   if (page !== "job") { clearInterval(jobTimer); currentJob = null; }
   history.replaceState(null, "", "#" + (page === "job" ? "job-" + arg : page));
-  ({ dash: loadDash, search: initSearch, folders: initFolders, pipeline: initPipeline, impor: initImpor, migrate: initMigrate, jobs: loadJobs, job: () => openJob(+arg),
+  ({ dash: loadDash, search: initSearch, folders: initFolders, pipeline: initPipeline, impor: initImpor, rekap: () => initRekap(), migrate: initMigrate, jobs: loadJobs, job: () => openJob(+arg),
      check: initCheck, tasks: initTasks, settings: loadSettings })[page]?.();
 }
 $("#nav").addEventListener("click", (e) => { if (e.target.dataset.page) go(e.target.dataset.page); });
@@ -242,7 +242,7 @@ async function refreshJob(first) {
   $("#jobResume").classList.toggle("hidden", !j.resumable);
 
   if (first) {
-    const statuses = ["folder", "pipeline"].includes(j.kind) ? ["OK", "DUPLIKAT", "GAGAL", "DILEWATI", "INFO"] : j.kind === "migrate" ? ["OK", "AKAN_DISALIN", "DUPLIKAT", "GAGAL", "DILEWATI", "INFO"] : ["SIAP_HAPUS", "DIHAPUS", "DILEWATI", "TIDAK_ADA_DI_TARGET", "VERIFIKASI_GAGAL", "INFO"];
+    const statuses = ["folder", "pipeline"].includes(j.kind) ? ["OK", "DUPLIKAT", "TERTAHAN", "GAGAL", "DILEWATI", "INFO"] : j.kind === "migrate" ? ["OK", "AKAN_DISALIN", "DUPLIKAT", "GAGAL", "DILEWATI", "INFO"] : ["SIAP_HAPUS", "DIHAPUS", "DILEWATI", "TIDAK_ADA_DI_TARGET", "VERIFIKASI_GAGAL", "INFO"];
     $("#jobFilter").innerHTML = `<span class="chip on" data-s="">Semua</span>` + statuses.map((s) => `<span class="chip" data-s="${s}">${s}</span>`).join("");
     $("#jobFilter").onclick = (e) => {
       const c = e.target.closest(".chip"); if (!c) return;

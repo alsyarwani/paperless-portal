@@ -14,7 +14,7 @@ from datetime import date, datetime
 
 from . import db, folders
 from .folders import FolderError
-from .paperless import PaperlessError
+from .paperless import PaperlessError, duplicate_of
 
 ANTRE = 3
 BATAS_TUNGGU = 2 * 3600
@@ -312,11 +312,14 @@ def _terapkan(pl, doc, data, f, fid):
 
 
 def _tugas(pl, task):
-    """(status, id dokumen, pesan)"""
+    """(status, id dokumen, pesan); status kembar: ditolak karena sama dengan dokumen itu"""
     res = pl.get("/api/tasks/", params={"task_id": task}).json()
     res = res.get("results", []) if isinstance(res, dict) else res
     t = next((x for x in res if x.get("task_id") == task), None) or {}
     st = (t.get("status") or "PENDING").upper()
+    dup = duplicate_of(t.get("result")) if st in ("SUCCESS", "FAILURE") else None
+    if dup:
+        return "kembar", dup, "sampah" if folders.in_trash(t) else ""
     if st == "SUCCESS":
         ids = t.get("related_document_ids") or [t.get("related_document")]
         doc = int(ids[0]) if ids[0] else None
@@ -338,7 +341,7 @@ def jalankan(ctx, params):
     asn = int(pl.get("/api/documents/next_asn/").json()) if data["asn"] else None
     asn = max([asn or 0] + [f["asn"] + 1 for f in sisa if f.get("asn")]) if data["asn"] else None
     nunggu = []          # {f, task, sha, t0}
-    K = {"OK": "ok", "DUPLIKAT": "dup", "GAGAL": "fail"}
+    K = {"OK": "ok", "DUPLIKAT": "dup", "TERTAHAN": "dup", "GAGAL": "fail"}
 
     def hasil(f, status, doc=None, msg=""):
         ctx.item(None, f["name"], status, doc, msg)
@@ -360,6 +363,29 @@ def jalankan(ctx, params):
                 return hasil(f, "OK", doc, f"masuk, tetapi pemilik/izin gagal dipasang: {str(e)[:250]}")
         hasil(f, "OK", doc)
 
+    def kembar(f, hit):
+        """Dokumen yang sama sudah ada dan terbaca: terapkan isian (kalau diminta dan boleh), atau cukup rujuk di folder."""
+        iid, cl, d0 = hit
+        if data["duplicate"] == "apply" and iid == data["inst"] and d0.get("user_can_change", True):
+            _terapkan(pl, d0["id"], data, f, fid)
+            return hasil(f, "DUPLIKAT", d0["id"], "sudah ada; isian profil diterapkan ke dokumen itu")
+        msg = "sudah ada di Paperless, tidak diubah"
+        if data["duplicate"] == "apply":
+            msg = "sudah ada, tetapi program tidak punya hak ubah; isian tidak diterapkan"
+        if data["folder"]:
+            msg += "; folder " + data["folder"] + ": " + folders.place(data["folder"], iid, cl, d0)["message"]
+        hasil(f, "DUPLIKAT", d0["id"], msg)
+
+    def ditolak(f, dup, sampah):
+        sums = folders._sums(os.path.join(d, f"{f['n']:06d}.bin"))
+        hit = folders.find_same(data["inst"], sums, dup)
+        if hit:
+            return kembar(f, hit)
+        msg = f"kembar dengan dokumen #{dup} yang " + ("ada di sampah" if sampah else "tidak bisa dibaca program")
+        if data["folder"]:
+            msg = folders.settle(data["folder"], data["inst"], sums, f["name"], dup, sampah)["message"]
+        hasil(f, "TERTAHAN", None, msg)
+
     def putaran():
         for w in list(nunggu):
             try:
@@ -371,7 +397,12 @@ def jalankan(ctx, params):
                     continue
                 msg = "belum selesai diproses Paperless setelah 2 jam"
             nunggu.remove(w)
-            if st == "ok":
+            if st == "kembar":
+                try:
+                    ditolak(w["f"], doc, bool(msg))
+                except Exception as e:  # noqa
+                    hasil(w["f"], "GAGAL", None, f"kembar dengan dokumen #{doc}; {str(e)[:300]}")
+            elif st == "ok":
                 selesai(w["f"], doc)
             else:
                 hasil(w["f"], "GAGAL", None, msg or "gagal diproses Paperless")
@@ -402,13 +433,9 @@ def jalankan(ctx, params):
                 sha = hashlib.file_digest(h, "sha256").hexdigest()
             if any(w["sha"] == sha for w in nunggu):
                 tunggu(0)
-            same = folders._find_same(pl, path)
-            if same:
-                if data["duplicate"] == "apply":
-                    _terapkan(pl, same, data, f, fid)
-                    hasil(f, "DUPLIKAT", same, "sudah ada; isian profil diterapkan ke dokumen itu")
-                else:
-                    hasil(f, "DUPLIKAT", same, "sudah ada di Paperless, tidak diubah")
+            hit = folders.find_same(data["inst"], folders._sums(path))
+            if hit:
+                kembar(f, hit)
                 beruntun = 0
                 continue
             if data["asn"] and not f.get("asn"):

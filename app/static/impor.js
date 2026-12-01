@@ -51,7 +51,7 @@ $("#iPrev").onclick = guard(async () => {
       <div class="itbl"><table class="tbl"><thead><tr><th>Nomor</th><th>Nama</th><th>Asal</th><th></th><th class="num">Dok</th><th class="num">Media</th><th class="num">Lewat</th></tr></thead><tbody>
       ${p.folders.map((f) => `<tr><td><code>${f.code}</code></td><td style="padding-left:${10 + 14 * (f.code.split(".").length - 1)}px">${esc(f.name)}</td><td class="small muted">${esc(f.src)}</td><td>${f.new ? `<span class="badge ok">baru</span>` : `<span class="badge">ada</span>`}</td><td class="num">${fmt(f.dok)}</td><td class="num">${fmt(f.media)}</td><td class="num">${fmt(f.lewat)}</td></tr>`).join("")}
       </tbody></table>${p.n_folders > p.folders.length ? `<p class="small muted">… dan ${fmt(p.n_folders - p.folders.length)} folder lain</p>` : ""}</div>
-      <p class="muted small">File sumber tidak diubah atau dihapus. File yang isinya sudah ada di folder lain dilaporkan KEMBAR dan tidak dipindah. Impor berjalan di server walau halaman ditutup.</p>
+      <p class="muted small">File sumber tidak diubah atau dihapus. File yang isinya sudah ada tidak disalin: folder merujuk ke dokumen yang ada. Kalau dokumen itu tidak terbaca program, file masuk Rekap duplikat. Impor berjalan di server walau halaman ditutup.</p>
       <button class="btn primary" id="iGo" ${ada ? "" : "disabled"}>Impor sekarang</button>`;
     $("#iPlan").classList.remove("hidden"); $("#iPlan").scrollIntoView({ behavior: "smooth" });
     $("#iGo").onclick = guard(async () => {

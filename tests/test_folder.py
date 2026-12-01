@@ -26,7 +26,7 @@ def serve(app):
 @pytest.fixture
 def env():
     with db.conn() as c:
-        for t in ("folders", "instances", "profiles"):
+        for t in ("folders", "instances", "profiles", "refs", "blocked", "sent", "kept"):
             c.execute(f"DROP TABLE IF EXISTS {t}")
     folders.forget_fields()
     px, im = tiruan.paperless([f"dok {i}" for i in range(1, 131)]), tiruan.immich(["a.jpg", "b.mp4"])
@@ -161,13 +161,129 @@ def test_unggah(env):
         r = up(code, e.p, "kembar.pdf", b"x" * 3_000_000)
         assert r["status"] == "duplikat" and pesan in r["message"] and len(e.px.docs) == 131
     put(e, None, [131])
+    assert ls(e, scope="none")[0].count("lap _audit_") == 0                 # masih dirujuk folder 002
+    with db.conn() as c:
+        c.execute("DELETE FROM refs")
     assert up("002", e.p, "kembar.pdf", b"x" * 3_000_000)["status"] == "duplikat" and codes(e) == {'lap _audit_': "002"}
     put(e, "001", [131])
+    assert "merujuk" in up("002", e.p, "lagi.pdf", b"x" * 3_000_000)["message"]
     assert up("001", e.i, "foto é.jpg", b"foto")["status"] == "ok"
     assert ls(e, "001")[1] == ["foto é.jpg"] and len(ls(e, "001")[0]) == 1
-    assert "001" in up("002", e.i, "foto2.jpg", b"foto")["message"]        # kembar tidak mencuri dari folder lain
-    assert ls(e, "002")[1] == []
+    assert "001" in up("002", e.i, "foto2.jpg", b"foto")["message"]        # kembar dirujuk, tidak dicuri dari folder lain
+    assert ls(e, "002") == (["lap _audit_"], ["foto é.jpg"]) and ls(e, "001") == (["lap _audit_"], ["foto é.jpg"])
     assert not [f for f in os.listdir(db.DATA_DIR) if f.startswith("unggah-")]
+
+
+def lain(e, data=b"rahasia", token="Token t"):
+    """Dokumen milik user lain yang isinya `data`, tersembunyi dari token itu."""
+    import hashlib
+    i = max(e.px.docs) + 1
+    e.px.docs[i] = {"id": i, "title": "punya orang", "original_file_name": "o.pdf", "created": "2026-01-01", "custom_fields": [],
+                    "sha256": hashlib.sha256(data).hexdigest()}
+    e.px.sembunyi.setdefault(token, set()).add(i)
+    e.px.tolak_kembar = True
+    return i
+
+
+def unggah(e, code, name, data):
+    r = e.c.put(f"/api/folders/{code}/upload", params={"inst": e.p, "filename": name}, content=data).json()
+    return e.c.get("/api/folder-task", params={"inst": e.p, "task": r["task"]}).json() if r["status"] == "proses" else r
+
+
+def test_kembar_tak_terbaca_direkap_lalu_dirujuk(env):
+    e = env
+    mk(e, "", "A"), mk(e, "", "B")
+    i = lain(e)
+    r = unggah(e, "001", "sk.pdf", b"rahasia")
+    assert r["status"] == "tertahan" and f"#{i}" in r["message"] and len(e.px.docs) == 131
+    unggah(e, "001", "sk.pdf", b"rahasia")                       # diulang tidak menggandakan rekap
+    rk = e.c.get("/api/rekap").json()
+    assert rk["pending"] == 0 and [(x["code"], x["name"], x["dup"]) for x in rk["rows"]] == [("001", "sk.pdf", str(i))]
+    assert rk["rows"][0]["link"].endswith(f"/documents/{i}/details") and "sha" not in rk["rows"][0]
+    assert "sk.pdf" in e.c.get("/api/rekap/csv").text
+    assert e.c.delete("/api/folders/001").status_code == 400
+    assert e.c.post("/api/folders/001/move", json={"parent": "002"}).json()["code"] == "002.001"
+    assert e.c.post("/api/rekap/periksa").json() == {"resolved": 0, "left": 1, "errors": []}
+    e.px.sembunyi.clear()                                         # hak baca diberikan, tanpa hak ubah
+    e.px.hanya_baca.add(i)
+    assert e.c.post("/api/rekap/periksa").json() == {"resolved": 1, "left": 0, "errors": []}
+    assert e.c.get("/api/rekap").json()["rows"] == [] and ls(e, "002.001")[0] == ["punya orang"] and codes(e) == {}
+    assert ls(e, "002", recursive=True)[0] == ["punya orang"] and ls(e, "002")[0] == []
+    assert "punya orang" not in ls(e, scope="none", page=2)[0]
+    it = next(g for g in e.c.get("/api/folder-items", params={"code": "002.001", "q": "punya"}).json() if g["kind"] == "paperless")["results"][0]
+    assert it["ref"] == "002.001" and it["path"] == "B / A" and it["home"] is None
+    assert "sudah ada di folder ini" in unggah(e, "002.001", "sk.pdf", b"rahasia")["message"]
+    assert e.c.delete("/api/folders/002.001").status_code == 400
+    e.px.sembunyi["Token t"] = {i}                                # hak baca dicabut: tetap kelihatan sebagai rujukan putus
+    it = next(g for g in e.c.get("/api/folder-items", params={"code": "002.001"}).json() if g["kind"] == "paperless")["results"][0]
+    assert it["missing"] and it["title"] == "punya orang"
+    for tujuan in ("002", None):                                  # rujukan dipindah lalu dikeluarkan
+        r = e.c.post("/api/folder-assign", json={"code": tujuan, "items": [{"inst": e.p, "id": str(i), "ref": it["ref"]}]}).json()
+        assert r == {"done": 1, "errors": []}
+        it["ref"] = tujuan
+    assert ls(e, "002", recursive=True)[0] == []
+
+
+def test_kembar_terbaca_lewat_token_lain(env):
+    """Token kedua di server yang sama boleh membaca: langsung dirujuk, tidak masuk rekap."""
+    e = env
+    mk(e, "", "A")
+    e.c.post("/api/instances", json={"name": "P2", "url": e.px.base, "token": "t2"})
+    i = lain(e)
+    r = unggah(e, "001", "sk.pdf", b"rahasia")
+    assert r["status"] == "duplikat" and r["id"] == str(i) and codes(e) == {"punya orang": "001"} and len(e.px.docs) == 131
+    assert e.c.get("/api/rekap").json()["rows"] == []
+
+
+def test_kembar_tak_terbaca_di_impor_dan_pipeline(pipa, src):
+    e = pipa
+    i = lain(e)
+    src("PT/sk.pdf", b"rahasia"), src("PT/lain.pdf")
+    j, it = impor_jalan(e)
+    assert (j["ok"], j["dup"], j["fail"]) == (1, 1, 0) and it["PT/sk.pdf"][0] == "TERTAHAN"
+    assert [x["name"] for x in e.c.get("/api/rekap").json()["rows"]] == ["PT/sk.pdf"]
+    sk = mk(e, "", "SK")
+    j = selesai(e, kirim(e, isian(e, owner="none", folder=sk), [("surat.pdf", b"rahasia")])[1])
+    assert (j["ok"], j["dup"], j["fail"], j["resumable"]) == (0, 1, 0, False) and "owner" not in e.px.docs[i]
+    j = selesai(e, kirim(e, isian(e), [("tanpa.pdf", b"rahasia")])[1])          # tanpa folder: cukup di log job
+    assert j["dup"] == 1 and len(e.c.get("/api/rekap").json()["rows"]) == 2
+    e.px.sembunyi.clear()
+    e.px.hanya_baca.add(i)
+    j = selesai(e, kirim(e, isian(e, owner="none", tags=[1], duplicate="apply", folder=sk), [("surat.pdf", b"rahasia")])[1])
+    assert j["dup"] == 1 and "owner" not in e.px.docs[i] and not e.px.docs[i].get("tags") and ls(e, sk)[0] == ["punya orang"]
+    e.c.post("/api/rekap/periksa")
+    assert e.c.get("/api/rekap").json()["rows"] == []
+
+
+def test_satu_file_di_beberapa_folder(env):
+    e = env
+    for n in "ABC":
+        mk(e, "", n)
+    unggah(e, "001", "x.pdf", b"sama")
+    assert "merujuk" in unggah(e, "002", "y.pdf", b"sama")["message"]
+    e.c.put("/api/folders/001/upload", params={"inst": e.i, "filename": "f.jpg"}, content=b"f")
+    e.c.put("/api/folders/002/upload", params={"inst": e.i, "filename": "g.jpg"}, content=b"f")
+    G = lambda: {r["title"]: r for r in e.c.get("/api/rekap/ganda").json()["rows"]}  # noqa: E731
+    P = lambda r: [(p["code"], p["home"]) for p in r["places"]]  # noqa: E731
+    g = G()
+    assert P(g["x"]) == P(g["f.jpg"]) == [("001", True), ("002", False)] and not g["x"]["kept"]
+    keep = lambda r, v=True: e.c.post("/api/rekap/ganda/keputusan", json={"keep": v, "items": [  # noqa: E731
+        {"inst": r["inst"], "id": r["id"], "codes": [p["code"] for p in r["places"]]}]}).status_code
+    assert keep(g["x"]) == 200 and G()["x"]["kept"] and not G()["f.jpg"]["kept"]
+    assert e.c.post("/api/folders/002/move", json={"parent": "003"}).json()["code"] == "003.001"
+    assert G()["x"]["kept"] and P(G()["x"]) == [("001", True), ("003.001", False)]      # keputusan ikut pindah
+    unggah(e, "003", "z.pdf", b"sama")
+    assert not G()["x"]["kept"] and len(G()["x"]["places"]) == 3                        # folder baru: putuskan lagi
+    assert "dibiarkan" not in e.c.get("/api/rekap/ganda/csv").text
+    lepas = lambda r, k: e.c.post("/api/rekap/ganda/lepas", json={"inst": r["inst"], "id": r["id"], "code": k}).status_code  # noqa: E731
+    x, f = G()["x"], G()["f.jpg"]
+    e.px.hanya_baca.add(int(x["id"]))
+    assert lepas(x, "001") == 502 and len(G()["x"]["places"]) == 3                      # tak boleh diubah: tidak ada yang berubah
+    e.px.hanya_baca.clear()
+    assert lepas(x, "001") == 200 and codes(e)["x"] == "003" and P(G()["x"]) == [("003", True), ("003.001", False)]
+    assert lepas(x, "003.001") == 200 and "x" not in G() and lepas(x, "003") == 400
+    assert lepas(f, "001") == 200 and ls(e, "003.001")[1] == ["f.jpg"] and ls(e, "001") == ([], []) and G() == {}
+    assert len(e.px.docs) == 131
 
 
 def test_fitur_lama_hanya_paperless(env):

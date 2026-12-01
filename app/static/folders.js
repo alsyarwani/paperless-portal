@@ -99,18 +99,20 @@ function fRender() {
   F.shown = items;
   $("#fErr").innerHTML = gs.filter((g) => g.error).map((g) => `<div class="err small">${esc(g.name)}: ${esc(g.error)}</div>`).join("");
   const icon = { dokumen: "📄", foto: "🖼", video: "🎞" };
-  const th = (i) => `<img loading="lazy" src="/api/item-thumb/${i.inst}/${i.id}" alt="">`;
+  const rj = (i) => i.ref ? ` <span class="badge INFO" title="${i.missing ? "Dokumennya sudah dihapus atau hak bacanya dicabut" : i.home ? "Aslinya di " + esc(i.home_path) : "Hanya hak baca"}">${i.missing ? "rujukan putus" : "↪ rujukan"}</span>` : "";
+  const buka = (i) => i.link ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Buka ↗</a>` : "";
+  const th = (i) => i.missing ? "" : `<img loading="lazy" src="/api/item-thumb/${i.inst}/${i.id}" alt="">`;
   const where = (i) => wide || F.q ? `<div class="small muted">${i.code ? `<a href="#" data-crumb="${esc(i.code)}">${esc(i.path)}</a> <code>${esc(i.code)}</code>` : F.q && i.kind === "paperless" ? "belum dikelompokkan" : ""}</div>` : "";
   const on = (i) => F.picked.has(fKey(i)) ? "on" : "";
   if (F.view === "grid") {
     $("#fList").innerHTML = `<div class="fgrid">` +
       subs.map((f) => `<div class="fcell fsub" data-code="${f.code}" draggable="true"><div class="big">📁</div><div class="nm">${esc(f.name)}</div><div class="small muted">${f.code}</div></div>`).join("") +
-      items.map((i) => `<div class="fcell fitem ${on(i)}" data-key="${fKey(i)}" draggable="true">${th(i)}<div class="nm">${icon[i.type]} ${esc(i.title)}</div>${where(i)}</div>`).join("") + `</div>`;
+      items.map((i) => `<div class="fcell fitem ${on(i)}" data-key="${fKey(i)}" draggable="true">${th(i)}<div class="nm">${icon[i.type]} ${esc(i.title)}${rj(i)}</div>${where(i)}</div>`).join("") + `</div>`;
   } else {
     $("#fList").innerHTML = subs.length || items.length ? `<table class="tbl"><thead><tr><th></th><th>Nama</th><th>Jenis</th><th>Tanggal</th><th>Tersimpan di</th><th></th></tr></thead><tbody>` +
       subs.map((f) => `<tr class="fsub click" data-code="${f.code}" draggable="true"><td>📁</td><td><b>${esc(f.name)}</b></td><td>folder</td><td></td><td><code>${f.code}</code></td><td></td></tr>`).join("") +
-      items.map((i) => `<tr class="fitem ${on(i)}" data-key="${fKey(i)}" draggable="true"><td>${icon[i.type]}</td><td>${esc(i.title)}${i.file && i.file !== i.title ? `<div class="small muted">${esc(i.file)}</div>` : ""}${where(i)}${i.highlights ? `<div class="small muted hl">${highlight(i.highlights)}</div>` : ""}</td>
-        <td>${i.type}</td><td class="small">${esc(i.created)}</td><td class="small">${esc(i.instName)}</td><td><a href="${esc(i.link)}" target="_blank" rel="noopener">Buka ↗</a></td></tr>`).join("") + `</tbody></table>` : "";
+      items.map((i) => `<tr class="fitem ${on(i)}" data-key="${fKey(i)}" draggable="true"><td>${icon[i.type]}</td><td>${esc(i.title)}${rj(i)}${i.file && i.file !== i.title ? `<div class="small muted">${esc(i.file)}</div>` : ""}${where(i)}${i.highlights ? `<div class="small muted hl">${highlight(i.highlights)}</div>` : ""}</td>
+        <td>${i.type}</td><td class="small">${esc(i.created)}</td><td class="small">${esc(i.instName)}</td><td>${buka(i)}</td></tr>`).join("") + `</tbody></table>` : "";
   }
   if (!subs.length && !items.length) $("#fList").innerHTML = `<div class="panel muted">${F.q ? "Tidak ada hasil." : F.scope === "folder" && !F.sel ? "Belum ada folder. Klik <b>Folder baru</b>." : "Kosong. Seret file ke sini untuk mengunggah."}</div>`;
   $("#fMore").classList.toggle("hidden", !gs.some((g) => g.has_more));
@@ -144,7 +146,7 @@ $("#fList").addEventListener("click", guard(async (e) => {
 }));
 $("#fList").addEventListener("dblclick", (e) => {
   const it = e.target.closest(".fitem"); if (!it) return;
-  const i = F.items.find((x) => fKey(x) === it.dataset.key); if (i) window.open(i.link, "_blank", "noopener");
+  const i = F.items.find((x) => fKey(x) === it.dataset.key); if (i?.link) window.open(i.link, "_blank", "noopener");
 });
 $("#fAll").onclick = () => { F.shown?.forEach((i) => F.picked.add(fKey(i))); fRender(); };
 $("#fRec").onchange = guard(fReload);
@@ -210,7 +212,7 @@ $("#fDel").onclick = guard(async () => {
 
 /* ------------------------------------------------------------------ pindah file */
 async function fAssign(code, keys) {
-  const items = keys.map((k) => { const [inst, ...id] = k.split(":"); return { inst: +inst, id: id.join(":") }; });
+  const items = keys.map((k) => { const [inst, ...id] = k.split(":"); return { inst: +inst, id: id.join(":"), ref: F.items.find((x) => fKey(x) === k)?.ref || null }; });
   const r = await api("/api/folder-assign", { method: "POST", body: { code, items } });
   toast(r.errors.length ? r.errors.join("; ") : `${fmt(r.done)} file ${code ? `dipindah ke ${code}` : "dikeluarkan dari folder"}.`, !!r.errors.length);
   await fReload();
@@ -277,10 +279,77 @@ async function fUpload(code, files) {
       try {
         const s = await api(`/api/folder-task?inst=${w.inst}&task=${encodeURIComponent(w.task)}`);
         if (s.status === "proses") continue;
-        w.say(s, s.status === "ok" ? "ok" : "bad"); wait.splice(wait.indexOf(w), 1); hit = true;
+        w.say(s, s.status === "ok" ? "ok" : s.status === "duplikat" ? "antri" : "bad"); wait.splice(wait.indexOf(w), 1); hit = true;
       } catch { /* coba lagi putaran berikutnya */ }
     }
     if (hit && F.sel === code && !F.q && !F.picked.size) await fReload().catch(() => {});
   }
   for (const w of wait) w.say({ status: "proses", message: "masih diproses Paperless; cek menu Task gagal nanti" }, "antri");
 }
+
+/* ------------------------------------------------------------------ rekap duplikat */
+const R = { tab: "ganda", rows: [] };
+const initRekap = guard(async () => { await (R.tab === "ganda" ? gLoad() : rLoad()); });
+$("#rTabs").addEventListener("click", (e) => {
+  const c = e.target.closest("[data-rt]"); if (!c) return;
+  R.tab = c.dataset.rt;
+  $$(".chip", $("#rTabs")).forEach((x) => x.classList.toggle("on", x === c));
+  $("#rGanda").classList.toggle("hidden", R.tab !== "ganda"); $("#rTahan").classList.toggle("hidden", R.tab === "ganda");
+  initRekap();
+});
+async function gLoad() {
+  $("#gInfo").textContent = "memuat…";
+  let r; try { r = await api("/api/rekap/ganda"); } catch (e) { $("#gInfo").textContent = ""; throw e; }
+  R.rows = r.rows; R.err = r.errors; gDraw();
+}
+function gShown() {
+  const k = $("#gShow").value, q = $("#gQ").value.trim().toLowerCase();
+  return R.rows.filter((x) => (k === "" || x.kept === (k === "1")) && (!q || (x.title + " " + x.places.map((p) => p.code + " " + p.path).join(" ")).toLowerCase().includes(q)));
+}
+function gDraw() {
+  const l = gShown(), n = R.rows.filter((x) => !x.kept).length;
+  $("#gInfo").innerHTML = `${fmt(n)} perlu diputuskan · ${fmt(R.rows.length - n)} dibiarkan` + R.err.map((e) => `<div class="err">${esc(e)}</div>`).join("");
+  $("#gAll").disabled = !l.some((x) => !x.kept);
+  $("#gList").innerHTML = l.length ? `<table class="tbl"><thead><tr><th>File</th><th>Ada di folder</th><th></th></tr></thead><tbody>` + l.slice(0, 500).map((x) => {
+    const i = R.rows.indexOf(x);
+    return `<tr><td>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.title)} ↗</a>` : esc(x.title)}<div class="small muted">${esc(x.inst_name)}${x.missing ? " · rujukan putus" : ""}</div></td>
+      <td>${x.places.map((p) => `<div class="row gap" style="margin-bottom:4px"><button class="btn small" data-glepas="${i}" data-code="${esc(p.code)}">Lepas</button><span><code>${esc(p.code)}</code> ${esc(p.path)}${p.home ? ` <span class="badge">nomor utama</span>` : ""}</span></div>`).join("")}</td>
+      <td><button class="btn small" data-gkeep="${i}">${x.kept ? "Batal biarkan" : "Biarkan"}</button></td></tr>`;
+  }).join("") + `</tbody></table>${l.length > 500 ? `<p class="small muted">… dan ${fmt(l.length - 500)} lagi; saring untuk melihatnya</p>` : ""}` : `<div class="panel muted">Tidak ada.</div>`;
+}
+$("#gShow").onchange = gDraw; $("#gQ").oninput = gDraw;
+const gKeep = (rows, keep) => api("/api/rekap/ganda/keputusan", { method: "POST", body: { keep, items: rows.map((x) => ({ inst: x.inst, id: x.id, codes: x.places.map((p) => p.code) })) } });
+$("#gAll").onclick = guard(async () => {
+  const l = gShown().filter((x) => !x.kept);
+  if (!confirm(`Biarkan ${fmt(l.length)} file tetap di semua foldernya?`)) return;
+  await gKeep(l, true); await gLoad();
+});
+$("#gList").addEventListener("click", guard(async (e) => {
+  const k = e.target.closest("[data-gkeep]"), b = e.target.closest("[data-glepas]");
+  if (k) { const x = R.rows[+k.dataset.gkeep]; await gKeep([x], !x.kept); return gLoad(); }
+  if (!b) return;
+  const x = R.rows[+b.dataset.glepas], code = b.dataset.code;
+  if (!confirm(`Lepas "${x.title}" dari folder ${code}? Filenya tidak dihapus dan tetap ada di folder lainnya.`)) return;
+  await api("/api/rekap/ganda/lepas", { method: "POST", body: { inst: x.inst, id: x.id, code } }); await gLoad();
+}));
+const rLoad = guard(async () => {
+  const r = await api("/api/rekap");
+  $("#rInfo").textContent = `${fmt(r.rows.length)} file tertahan` + (r.pending ? ` · ${fmt(r.pending)} kiriman belum diketahui hasilnya (klik Periksa ulang)` : "");
+  $("#rList").innerHTML = r.rows.length ? `<table class="tbl"><thead><tr><th>Folder</th><th>File</th><th>Kembar dengan</th><th>Dicatat</th><th></th></tr></thead><tbody>` +
+    r.rows.map((x) => `<tr><td><code>${esc(x.code)}</code><div class="small muted">${esc(x.path)}</div></td><td>${esc(x.name)}</td>
+      <td>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">#${esc(x.dup)} ↗</a>` : "?"} <span class="small muted">${esc(x.inst_name)}</span>${x.trash ? ` <span class="badge bad">di sampah</span>` : ""}</td>
+      <td class="small">${esc(x.created.replace("T", " "))}${x.checked ? `<div class="muted">diperiksa ${esc(x.checked.replace("T", " "))}</div>` : ""}</td>
+      <td><button class="btn small" data-rdel="${x.id}">Hapus catatan</button></td></tr>`).join("") + `</tbody></table>`
+    : `<div class="panel muted">Tidak ada. Semua duplikat bisa dirujuk.</div>`;
+});
+$("#rList").addEventListener("click", guard(async (e) => {
+  const b = e.target.closest("[data-rdel]"); if (!b || !confirm("Hapus catatan ini dari rekap? Dokumen di Paperless tidak berubah.")) return;
+  await api("/api/rekap/hapus", { method: "POST", body: { ids: [+b.dataset.rdel] } }); await rLoad();
+}));
+$("#rCheck").onclick = guard(async () => {
+  const b = $("#rCheck"); b.disabled = true; b.textContent = "Memeriksa…";
+  try {
+    const r = await api("/api/rekap/periksa", { method: "POST" });
+    toast(`${fmt(r.resolved)} sekarang dirujuk di foldernya, ${fmt(r.left)} masih tertahan.` + (r.errors.length ? " Galat: " + r.errors.join("; ") : ""), !!r.errors.length);
+  } finally { b.disabled = false; b.textContent = "Periksa ulang"; await initRekap(); }
+});
